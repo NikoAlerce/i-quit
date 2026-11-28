@@ -15,6 +15,12 @@ by the scripts in `tools/`.
   Source: https://sketchfab.com/3d-models/skull-9118b734cc904d2db5b967a2c1b409f7
   Changes: split into cranium and jaw (the lower teeth with the jaw), thinned from 97,010 to about 25,000 triangles,
   resized, its colour brought to ivory, rigged and light-baked by the same script. This is the Boss's head.
+- **"Eyeball - Photorealistic"** by TrentPierce (https://sketchfab.com/TrentPierce), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Source: https://sketchfab.com/3d-models/eyeball-photorealistic-5c4565daf20e488fad8e0e4335c5c60a
+  Changes: the eyeball and iris only (the clear cornea left out), re-oriented, sized to the skull's orbits, thinned to
+  about 5,000 triangles an eye, the sclera's veins deepened and its white darkened, the iris turned to amber with a
+  painted glint, rigged to look around by the same script. These are the Boss's eyes.
 - **"Man Black Business Suit"** by Style3D CG (https://sketchfab.com/Style3DMeta), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Source: https://sketchfab.com/3d-models/man-black-business-suit-7a669a06fb954d459985ccaa98672177

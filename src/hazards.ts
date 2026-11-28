@@ -25,9 +25,36 @@ export const EDGE_X = 25
 export const EDGE_Z = 10
 /** the invisible wall at the back of the desk, in front of his chest (bossFight.ts): nobody stands behind it */
 export const BACK_Z = DESK.z + 9.3
+/** where the fight is fought: a glowing line across the desk and down both sides that nobody crosses while he fights
+ *  (bossFight.ts). Everything he does reaches every spot inside it; the front of the desk beyond it is out of his
+ *  reach (slid forward, his fists land 15.6 m at most from his pivot, his forearm sweeps 16.5 m to each side); his
+ *  slumped forearms, the way up to his skull, lie inside it. */
+export const FRONT_Z = DESK.z - 4
+export const SIDE_X = 16
 export type Hurt = (from: Vector3, power: number, what: string) => void
 
 const flat = (a: Vector3, x: number, z: number) => Math.hypot(a.x - x, a.z - z)
+// ── the jump against what passes: the fight's jump (bossFight.ts JUMP_FIGHT) measured in the Explorer goes 1.42 m up
+// and 0.77 s in the air (so its gravity is 19.2). Whatever runs, rolls or sweeps along the desk hurts feet lower than
+// the height that a jump clears for only DODGE_WINDOW seconds in all: a jump started that much early or late (in all)
+// still clears it; more, and it hurts. `d` is the time the thing takes to pass over one spot.
+export const JUMP_APEX = 1.42
+export const JUMP_G = 19.2
+export const DODGE_WINDOW = 0.3
+/** the window by phase: a little more room while you learn him, less at the end */
+const WINDOW_BY_PHASE = [0.3, 0.4, 0.32, 0.28]
+let dodgeWindow = DODGE_WINDOW
+/** the phase the hazards are tuned for (the window above; phase 1's shockwaves stand lower) */
+let hzPhase = 1
+export function hazardsPhase(ph: number): void {
+  hzPhase = ph
+  dodgeWindow = WINDOW_BY_PHASE[ph] ?? DODGE_WINDOW
+}
+export function clearHeight(d: number): number {
+  const h = (dodgeWindow + d) / 2
+  // (never under 0.6 m: a thing that passes so slowly that no jump stays over it that long is not jumped, it is run from)
+  return Math.max(0.6, JUMP_APEX - (JUMP_G * h * h) / 2)
+}
 const feet = (p: Vector3) => p.y - DESK.y
 const onDesk = (p: Vector3) => Math.abs(p.x - DESK.x) < EDGE_X + 0.5 && Math.abs(p.z - DESK.z) < EDGE_Z + 0.5 && p.y > DESK.y - 1
 
@@ -36,7 +63,7 @@ const onDesk = (p: Vector3) => Math.abs(p.x - DESK.x) < EDGE_X + 0.5 && Math.abs
 // tools/make_vfx.py, on panels laid end to end round the ring, the picture running on unbroken from one to the next and
 // drifting slowly along it), its light and a charred trail on the wood under it (fx-firering), sparks thrown up and
 // dust kicked out along it. Only the stretch over the desk burns. What hurts is what is drawn: a band WAVE_BAND either
-// side of the flames, up to WAVE_HIGH (the flames stand about that high: jump them).
+// side of the flames, up to the height a jump clears for 0.3 s (clearHeight).
 type Wave = {
   x: number; z: number; r: number; speed: number; delay: number; max: number; ring: Entity; segs: Entity[]; back: Entity[]; sparks: Entity[]; dust: Entity[]
   hit: boolean; live: boolean; near: boolean; turn: number
@@ -44,7 +71,6 @@ type Wave = {
 // (a panel's picture is laid by index, so a wave's panels go round the ring in order from where it starts: w.turn)
 const waves: Wave[] = []
 const WAVE_BAND = 0.75 // half the band that hurts
-const WAVE_HIGH = 1.1 // feet higher than this over the desk clear it (the flames stand about this high)
 // two rings of panels: the front (narrow panels, so the ring stays round at every radius) and, just behind it, a lower
 // ring of wider ones showing another stretch of the picture drifting the other way: the fire has depth edge on
 const RINGS = {
@@ -123,8 +149,8 @@ function waveDust(): Entity {
   return e
 }
 
-/** A shockwave from (x, z), starting after `delay`, rolling out at `speed` m/s across the whole desk. */
-export function spawnWave(x: number, z: number, speed: number, delay = 0): void {
+/** A shockwave from (x, z), starting after `delay`, rolling out at `speed` m/s across the whole desk (or `reach` m). */
+export function spawnWave(x: number, z: number, speed: number, delay = 0, reach = Infinity): void {
   let w = waves.find((q) => !q.live)
   if (!w) {
     const ring = quad(TEX('firering'), Color3.create(1, 0.7, 0.45), 0.75, 0.9)
@@ -138,8 +164,10 @@ export function spawnWave(x: number, z: number, speed: number, delay = 0): void 
   // far enough to pass the desk's farthest corner
   const cx = Math.max(Math.abs(x - (DESK.x - EDGE_X)), Math.abs(x - (DESK.x + EDGE_X)))
   const cz = Math.max(Math.abs(z - (DESK.z - EDGE_Z)), Math.abs(z - (DESK.z + EDGE_Z)))
-  Object.assign(w, { x, z, r: 0.5, speed, delay, max: Math.hypot(cx, cz) + 1, hit: false, live: true, near: false, turn: Math.random() * Math.PI * 2 })
+  Object.assign(w, { x, z, r: 0.5, speed, delay, max: Math.min(reach, Math.hypot(cx, cz) + 1), hit: false, live: true, near: false, turn: Math.random() * Math.PI * 2 })
 }
+/** the shockwaves rolling now: centre and radius (for the camera) */
+export const wavesNow = () => waves.filter((w) => w.live && w.delay <= 0).map((w) => ({ x: w.x, z: w.z, r: w.r }))
 function endWave(w: Wave): void {
   w.live = false
   park(w.ring)
@@ -168,7 +196,7 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
     else park(w.ring)
     // the flames, two rings of them, only where they are over the desk; they stand up as the wave leaves the fist and
     // sink a little as it runs out
-    const h = FLAME_H * Math.min(1, 0.4 + w.r / 5) * (1 - 0.25 * Math.max(0, w.r / w.max - 0.6))
+    const h = FLAME_H * (hzPhase === 1 ? 0.7 : 1) * Math.min(1, 0.4 + w.r / 5) * (1 - 0.25 * Math.max(0, w.r / w.max - 0.6))
     const on = layRing(w, w.segs, RINGS.front, w.r, h)
     layRing(w, w.back, RINGS.back, w.r - RINGS.back.back, h * RINGS.back.tall)
     // sparks and dust spread along the lit stretch
@@ -187,7 +215,7 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
       w.near = true
       console.log('[fight] wave near')
     }
-    if (d > before - WAVE_BAND && d < w.r + WAVE_BAND && feet(p) < WAVE_HIGH) {
+    if (d > before - WAVE_BAND && d < w.r + WAVE_BAND && feet(p) < clearHeight((WAVE_BAND * 2) / w.speed)) {
       w.hit = true
       hurt(Vector3.create(w.x, DESK.y, w.z), 0.8, 'wave')
     }
@@ -204,8 +232,6 @@ const ROLL: Record<Kind, { src: string; scale: number; r: number; len: number }>
   // his coffee mug on its side (assets/models/roll-mug.glb, cut from the set): 1.7 m tall rolling, the one you must jump
   mug: { src: 'assets/models/roll-mug.glb', scale: 1, r: 0.86, len: 1.95 }
 }
-/** a roller hurts feet lower than this share of its height as it passes (what you jump is what you see) */
-const ROLL_HIGH = 0.85
 const WARN_T = 1.0 // seconds a lane shows before its roller comes
 /** what stands on the desk (office.ts `solid`): a roller bumps over it */
 const PROPS = [
@@ -215,7 +241,7 @@ const PROPS = [
   { x: DESK.x + 12.5, z: DESK.z + 6.8, hw: 1.2, hd: 1.2, top: 2 } // the mug
 ]
 /** the lanes a rack of rollers takes, side by side, from the front edge to his chin (their middles) */
-export const LANES = [DESK.z - 7.15, DESK.z - 2.45, DESK.z + 2.25, DESK.z + 6.95]
+export const LANES = [FRONT_Z + 1.9, FRONT_Z + 6.4, FRONT_Z + 10.9]
 
 /** A roller in the lane centred on z, coming from the left (dir 1) or right (dir -1) edge, after `delay`. */
 export function spawnRoller(kind: Kind, z: number, dir: number, speed: number, delay: number): void {
@@ -327,7 +353,8 @@ function runThrown(dt: number, p: Vector3 | null, hurt: Hurt): void {
       t.near = true
       console.log(`[fight] ${t.kind} near`)
     }
-    if (across < k.len / 2 + 0.3 && Math.abs(ahead) < k.r + 0.4 && feet(p) < (t.y - DESK.y) + k.r * ROLL_HIGH * 0.9) {
+    const top = t.kind === 'mug' ? t.y - DESK.y + k.r : t.y - DESK.y - k.r + clearHeight((2 * (k.r + 0.4)) / (Math.hypot(t.vx, t.vz) || 1))
+    if (across < k.len / 2 + 0.3 && Math.abs(ahead) < k.r + 0.4 && feet(p) < top) {
       t.hit = true
       hurt(Vector3.create(t.x - ux * 2, DESK.y, t.z - uz * 2), 0.8, 'roll')
     }
@@ -342,7 +369,7 @@ function thrownPass(p: Vector3): number {
     const v = Math.hypot(t.vx, t.vz) || 1
     const ux = t.vx / v
     const uz = t.vz / v
-    const ahead = (p.x - t.x) * ux + (p.z - t.z) * uz - (k.r + 0.4)
+    const ahead = (p.x - t.x) * ux + (p.z - t.z) * uz
     const across = Math.abs((p.x - t.x) * uz - (p.z - t.z) * ux)
     if (across < k.len / 2 + 0.3 && ahead > -0.2) best = Math.min(best, Math.max(0, ahead) / v)
   }
@@ -352,13 +379,34 @@ function thrownPass(p: Vector3): number {
 export const propSwatted = (kind: Kind) => thrown.some((t) => t.kind === kind && t.gone)
 /** where the mug lies after it stopped (null while it has not been swatted, or is still rolling) */
 export const mugResting = () => mugAt
-/** the test switch's hook: seconds until the next roller or shockwave reaches `p` (Infinity if none is coming) */
+/** (the test player's hook) the swatted mug rolling at `p` (too tall to jump): which way to step out of its path */
+export function mugComing(p: Vector3): { x: number; z: number } | null {
+  for (const t of thrown) {
+    if (t.kind !== 'mug' || t.stage === 'rest' || t.hit) continue
+    const v = Math.hypot(t.vx, t.vz) || 1
+    const ux = t.vx / v
+    const uz = t.vz / v
+    const ahead = (p.x - t.x) * ux + (p.z - t.z) * uz
+    const across = (p.x - t.x) * uz - (p.z - t.z) * ux
+    if (ahead > -1 && ahead < 12 && Math.abs(across) < ROLL.mug.len / 2 + 1.5) return { x: uz * Math.sign(across || 1), z: -ux * Math.sign(across || 1) }
+  }
+  return null
+}
+/** (the test player's hook) a stub about to land near `p`: where, and in how long */
+export function stubComing(p: Vector3): { x: number; z: number; t: number } | null {
+  for (const m of embers) {
+    if (!m.live || m.landed || m.cold) continue
+    if (flat(p, m.x, m.z) < EMBER_R + 1) return { x: m.x, z: m.z, t: Math.max(0, m.delay + m.flight - m.t) }
+  }
+  return null
+}
+/** the test switch's hook: seconds until the middle of the next roller or shockwave is over `p` (Infinity if none) */
 export function nextPass(p: Vector3): number {
   let best = thrownPass(p)
   for (const r of rollers) {
     if (!r.live || r.delay > 0 || r.rest || r.hit) continue
     const k = ROLL[r.kind]
-    const gap = (p.x - r.x) * r.dir - (k.r + 0.4)
+    const gap = (p.x - r.x) * r.dir
     if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && gap > -0.2) best = Math.min(best, Math.max(0, gap) / r.speed)
   }
   // a stub about to land at their feet (it hurts feet lower than 2 m when it strikes)
@@ -368,7 +416,7 @@ export function nextPass(p: Vector3): number {
   }
   for (const w of waves) {
     if (!w.live || w.hit) continue
-    const gap = flat(p, w.x, w.z) - w.r - WAVE_BAND
+    const gap = flat(p, w.x, w.z) - w.r
     if (gap > -0.2) best = Math.min(best, Math.max(0, gap) / w.speed + Math.max(0, w.delay))
   }
   return best
@@ -437,7 +485,7 @@ function runRollers(dt: number, p: Vector3 | null, hurt: Hurt): void {
       r.near = true
       console.log('[fight] roller near')
     }
-    if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && Math.abs(p.x - r.x) < k.r + 0.4 && feet(p) < k.r * 2 * ROLL_HIGH) {
+    if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && Math.abs(p.x - r.x) < k.r + 0.4 && feet(p) < clearHeight((2 * (k.r + 0.4)) / Math.max(1, r.speed))) {
       r.hit = true
       hurt(Vector3.create(r.x - r.dir * 2, DESK.y, p.z), 0.8, 'roll')
     }
@@ -867,6 +915,90 @@ function runShot(dt: number): void {
   }
 }
 
+// ── the cold stub in a player's hands: burning blue over their head while they carry it, then thrown along their aim
+// with an arc (THROW_G pulls it down) and a travel time, so a moving head must be led. It hits only if it passes
+// within the target's radius (tested along each frame's step); otherwise it falls on the desk and burns out.
+let carried: (Stub & { fire: Entity; smoke: Entity; on: boolean }) | null = null
+export function carryStub(at: Vector3 | null, spin = 0): void {
+  if (!carried) {
+    const stub = newStub()
+    const [fire, smoke] = trail(stub, true)
+    carried = { stub, coal: '', fire, smoke, on: false }
+    coal(carried, 'cold')
+  }
+  if (!at) {
+    if (carried.on) {
+      carried.on = false
+      park(carried.stub)
+      emitterOn(carried.fire, false)
+      emitterOn(carried.smoke, false)
+    }
+    return
+  }
+  const tr = Transform.getMutable(carried.stub)
+  tr.position = at
+  tr.rotation = Quaternion.fromEulerDegrees(15, spin, 75)
+  tr.scale = Vector3.create(STUB_S * 0.7, STUB_S * 0.7, STUB_S * 0.7)
+  if (!carried.on) {
+    carried.on = true
+    emitterOn(carried.fire, true)
+    emitterOn(carried.smoke, true)
+  }
+}
+export const THROW_G = 12
+type Throw = { at: Vector3; v: Vector3; t: number; target: () => { at: Vector3; r: number }; hit: (at: Vector3) => void; miss: (at: Vector3) => void }
+let thrw: Throw | null = null
+export function throwStub(from: Vector3, v: Vector3, target: () => { at: Vector3; r: number }, hit: (at: Vector3) => void, miss: (at: Vector3) => void): void {
+  if (!shot) shot = makeShot()
+  shot.live = false
+  thrw = { at: from, v, t: 0, target, hit, miss }
+  coal(shot, 'cold')
+  emitterOn(shot.fire, true)
+  emitterOn(shot.smoke, true)
+  sfx('whoosh', from, 1, 1.4)
+}
+function endThrow(): void {
+  thrw = null
+  if (!shot) return
+  park(shot.stub)
+  emitterOn(shot.fire, false)
+  emitterOn(shot.smoke, false)
+}
+function runThrow(dt: number): void {
+  if (!thrw || !shot) return
+  const w = thrw
+  const prev = w.at
+  w.v = Vector3.create(w.v.x, w.v.y - THROW_G * dt, w.v.z)
+  w.at = Vector3.add(prev, Vector3.scale(w.v, dt))
+  w.t += dt
+  const tr = Transform.getMutable(shot.stub)
+  tr.position = w.at
+  tr.rotation = Quaternion.fromEulerDegrees(w.t * 900, w.t * 140, w.t * 520)
+  tr.scale = Vector3.create(STUB_S * 1.2, STUB_S * 1.2, STUB_S * 1.2)
+  const tg = w.target()
+  const sx = w.at.x - prev.x
+  const sy = w.at.y - prev.y
+  const sz = w.at.z - prev.z
+  const L2 = sx * sx + sy * sy + sz * sz || 1e-6
+  const k = Math.max(0, Math.min(1, ((tg.at.x - prev.x) * sx + (tg.at.y - prev.y) * sy + (tg.at.z - prev.z) * sz) / L2))
+  const q = Vector3.create(prev.x + sx * k, prev.y + sy * k, prev.z + sz * k)
+  if (Vector3.distance(q, tg.at) < tg.r) {
+    endThrow()
+    burst(q, 'fire', 1.6)
+    flash(q, 7)
+    w.hit(q)
+  } else if (w.at.y < DESK.y + 0.25 || w.t > 3) {
+    // it falls short or wide: it lands, sputters and burns out
+    endThrow()
+    const at = Vector3.create(w.at.x, DESK.y + 0.2, w.at.z)
+    burst(at, 'embers', 0.7)
+    burst(at, 'dust', 0.4)
+    if (Math.abs(at.x - DESK.x) < EDGE_X && Math.abs(at.z - DESK.z) < EDGE_Z) decal('scorch', at.x, at.z, 2.2, 6)
+    sfx('fire', at, 0.5, 1.5)
+    w.miss(at)
+  }
+}
+
 // ───────────────────────── all of it ─────────────────────────
 /** Make the pools before the fight needs them, so no effect shows up the first time with its pictures still loading
  *  (a fresh plane draws opaque black until its texture is in) */
@@ -889,6 +1021,8 @@ export function prewarmHazards(): void {
 
 export function clearHazards(): void {
   for (const w of waves) endWave(w)
+  endThrow()
+  carryStub(null)
   for (const r of rollers) {
     r.live = false
     r.rest = false
@@ -910,6 +1044,7 @@ export function runHazards(dt: number, p: Vector3 | null, hurt: Hurt): void {
   runWaves(dt, p, hurt)
   runRollers(dt, p, hurt)
   runThrown(dt, p, hurt)
+  runThrow(dt)
   runBurns(dt, p, hurt)
   runEdges(dt, p, hurt)
   runEmbers(dt, p, hurt)

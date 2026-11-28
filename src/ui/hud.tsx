@@ -196,10 +196,10 @@ function ClockColumn() {
             src={TEX.hearts}
             crop={[(f % 3) * 160, Math.floor(f / 3) * 160, 160, 160]}
             x={X + dw - 14 * S - (3 - i) * hs}
-            y={Y + dh + 30 * S}
+            y={Y + dh + 30 * S + V.heartY[i] * S}
             w={hs}
             h={hs}
-            opacity={A * (lit ? V.heartGlow : 1)}
+            opacity={A * (lit ? V.heartGlow : 1) * V.heartA[i]}
           />
         )
       })}
@@ -407,6 +407,22 @@ function Screens() {
   return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
 }
 
+/** the throw's reticle: the forged-brass target sigil where the player aims, glowing hot when it is on his skull */
+function Reticle() {
+  if (!F.aimOn || V.screenA > 0.5) return null
+  const S = V.S
+  const size = (F.aimHot ? 92 : 78) * S
+  const x = F.aimX * V.W - size / 2
+  const y = F.aimY * V.H - size / 2
+  const pulse = 0.85 + 0.15 * Math.sin(V.t * 10)
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
+      <Sprite key="rt0" src={TEX.sigils} crop={sigilCrop('target')} x={x} y={y} w={size} h={size} opacity={0.95} />
+      {F.aimHot ? <Sprite key="rt1" src={TEX.sigils} crop={sigilCrop('target')} x={x - 6 * S} y={y - 6 * S} w={size + 12 * S} h={size + 12 * S} opacity={0.55 * pulse} color={FIRE} /> : null}
+    </UiEntity>
+  )
+}
+
 export function Hud() {
   return (
     <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
@@ -418,6 +434,7 @@ export function Hud() {
       <Cue />
       <Words />
       <Screens />
+      <Reticle />
     </UiEntity>
   )
 }

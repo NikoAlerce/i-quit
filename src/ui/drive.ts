@@ -75,6 +75,9 @@ export const V = {
   heart: [0, 0, 0] as number[],
   heartT: [9, 9, 9] as number[],
   heartGlow: 1,
+  /** each heart's jump (virtual px, up is negative) and opacity: the lost one falls off the row */
+  heartY: [0, 0, 0] as number[],
+  heartA: [1, 1, 1] as number[],
   // overlays
   hurt: 0,
   veins: 0,
@@ -138,7 +141,7 @@ function burstEmbers(n: number, x: number) {
     const max = rnd(0.5, 1.2)
     V.embers.push({ x: x + rnd(-0.004, 0.004), y: rnd(-6, 6), vx: rnd(-60, 110), vy: rnd(-170, -40), life: max, max, s: rnd(6, 13) })
   }
-  if (V.embers.length > 40) V.embers.splice(0, V.embers.length - 40)
+  if (V.embers.length > 120) V.embers.splice(0, V.embers.length - 120)
 }
 
 // where his skull is on screen, roughly (the scene cannot read his bones: his pivot plus the head's height, or where a
@@ -165,6 +168,7 @@ function skullOnScreen(): { x: number; y: number; r: number } | null {
   return { x: 0.5 + (c.x / (t * aspect)) * 0.5, y: 0.5 - (c.y / t) * 0.5, r: (2.4 / t) * 0.5 }
 }
 
+let lostAt = -10
 export function setupDrive() {
   engine.addSystem((dt: number) => {
     dt = Math.min(dt, 0.1)
@@ -196,7 +200,7 @@ export function setupDrive() {
       V.ghostHold = 0.55
       V.chunk = 1
       V.front = 1
-      burstEmbers(Math.round(6 + 40 * (prevHp - hp)), hp)
+      burstEmbers(Math.round(20 + 160 * (prevHp - hp)), hp)
     } else if (hp > prevHp + 1e-4) {
       V.ghost = hp
     }
@@ -245,7 +249,10 @@ export function setupDrive() {
 
     // ── your hearts ──
     const n = F.hearts
-    if (n < prevHearts) for (let i = n; i < prevHearts && i < 3; i++) V.heartT[i] = 0
+    if (n < prevHearts) {
+      for (let i = n; i < prevHearts && i < 3; i++) V.heartT[i] = 0
+      lostAt = V.t
+    }
     if (n > prevHearts) for (let i = prevHearts; i < n && i < 3; i++) V.heartT[i] = -0.4 // relight
     prevHearts = n
     for (let i = 0; i < 3; i++) {
@@ -253,17 +260,25 @@ export function setupDrive() {
       const tt = V.heartT[i]
       if (i < n) {
         V.heart[i] = tt < 0 ? 2 : tt < 0.12 ? 1 : 0
+        // the hearts left bounce when one is lost
+        const b = V.t - lostAt
+        V.heartY[i] = b < 0.6 ? -16 * Math.abs(Math.sin(b * 14)) * (1 - b / 0.6) : 0
+        V.heartA[i] = 1
       } else {
-        // the break: flare, crack, the halves fly, the light dies (frames 1-7), then the dark cracked heart (8)
+        // the lost one: it jumps out of the row, cracks and breaks (frames 1-7) as it falls away and fades; then its
+        // place shows the dark cracked heart (8)
         V.heart[i] = tt < 0.7 ? 1 + Math.min(6, Math.floor((tt / 0.7) * 7)) : 8
+        V.heartY[i] = tt < 0.15 ? -34 * Math.sin((tt / 0.15) * (Math.PI / 2)) : tt < 1.1 ? -34 + 900 * (tt - 0.15) * (tt - 0.15) : 0
+        V.heartA[i] = tt < 0.6 ? 1 : tt < 1.1 ? Math.max(0, 1 - (tt - 0.6) / 0.5) : Math.min(0.75, (tt - 1.3) / 0.5)
       }
     }
     V.heartGlow = n === 1 ? 0.55 + 0.45 * Math.max(0, Math.sin(V.t * 7.5)) ** 6 : 0.85 + 0.15 * Math.sin(V.t * 2.3)
 
     // ── overlays ──
-    V.hurt = clamp(F.hurtFlash / 0.5)
-    V.veins = V.hurt * (0.75 + 0.25 * Math.sin(V.t * 17))
-    V.soot = Math.max(V.hurt, n === 1 && fighting && !F.result ? 0.32 + 0.08 * Math.sin(V.t * 3) : 0, F.result === 'fired' ? 0.85 : 0)
+    // (a hit is told by the player and the hearts, never by a picture over the screen: no veins, no soot, no red)
+    V.hurt = 0
+    V.veins = 0
+    V.soot = 0
     V.hitGlow = clamp(F.hitFlash / 0.3) * 0.5
     V.warnGlow = ease(V.warnGlow, F.move && F.move !== 'lean' && F.warn > 0 ? 0.12 + 0.3 * F.warn : 0, 6, dt)
     V.midnightGlow = secs < 30 && fighting && !F.result ? 0.12 + 0.22 * V.pulse : 0

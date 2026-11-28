@@ -25,8 +25,8 @@ const BOSS_SIZE = 20
 const BOSS_WAIST = 0.97 // where the desk's top cuts him, in his own metres
 export const BOSS_CLIPS = ['idle', 'typing', 'slam', 'sweep', 'chop', 'eyes', 'hit', 'death', 'taunt', 'roar'] as const
 /** his three villain moves, keyed by hand (tools/blender/build_boss.py; timings in src/bossFx.ts) */
-export const VILLAIN_CLIPS = ['lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR', 'deathSlump', 'flick', 'swatMug', 'swatPen'] as const
-const LOOPS: Record<string, boolean> = { idle: true, typing: true }
+export const VILLAIN_CLIPS = ['lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR', 'deathSlump', 'flick', 'swatMug', 'swatPen', 'smokeIdle'] as const
+const LOOPS: Record<string, boolean> = { idle: true, typing: true, smokeIdle: true }
 
 /** A point given in the set's own metres (tools/blender/stage.py: x across, y toward the Boss, z up from the desk top). */
 export function officePoint(x: number, y: number, z: number): Vector3 {
@@ -107,7 +107,7 @@ export function setupOffice() {
   solid(-13, 1, 3, 0.9, 0.9, 6)
   solid(19, 1.5, 1.2, 5.2, 5.2, 2.4)
   solid(-8.5, 6, 0.35, 3.7, 3.7, 0.7)
-  solid(12.5, 6.8, 1, 2.4, 2.4, 2)
+  mugHome = solid(12.5, 6.8, 1, 2.4, 2.4, 2)
   solid(4, 7.8, 0.6, 5.6, 1.2, 1.2)
 
   // ── the Boss (the fight takes him from here: it finds him by his model and drives his clips) ──
@@ -235,12 +235,23 @@ export function setupOffice() {
     }
     // the model's own eye glow and flame cards are hidden: they showed as a flat yellow disc and as cards cutting
     // through the bone; the fire is drawn inside the sockets by src/eyeFx.ts
+    const hidden = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(0, 0, 0, 0), emissiveIntensity: 0, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } } }
     if (!cardsHidden) {
       cardsHidden = true
-      const hidden = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(0, 0, 0, 0), emissiveIntensity: 0, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } } }
       GltfNodeModifiers.createOrReplace(boss, {
         modifiers: ['eyes', 'flameP', 'flamePB', 'flameN', 'flameNB'].map((n) => ({ path: `Boss/${n}`, castShadows: false, ...hidden }))
       })
+    }
+    // a blow on him: his whole body white-hot for a few frames (every node's material swapped), then back
+    if (flashWant !== flashShown) {
+      flashShown = flashWant
+      const cards = ['eyes', 'flameP', 'flamePB', 'flameN', 'flameNB'].map((n) => ({ path: `Boss/${n}`, castShadows: false, ...hidden }))
+      const hot = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(1, 0.93, 0.8, 1), emissiveColor: Color3.create(1, 0.85, 0.6), emissiveIntensity: 6, roughness: 1 } } } }
+      GltfNodeModifiers.createOrReplace(boss, { modifiers: flashShown ? [{ path: '', ...hot }, ...cards] : cards })
+    }
+    if (flashLeft > 0) {
+      flashLeft -= dt
+      flashWant = flashLeft > 0
     }
     void f
     void frame
@@ -252,6 +263,15 @@ export function setupOffice() {
       if (REAL_LIGHTS) lightSet(fire, { intensity: 50000 + 20000 * Math.sin(t * 9) * Math.sin(t * 3.7) })
     }
   })
+}
+
+let flashLeft = 0
+let flashWant = false
+let flashShown = false
+/** his whole body flashes white-hot for `secs` (a blow landing on him) */
+export function flashBoss(secs: number): void {
+  flashLeft = Math.max(flashLeft, secs)
+  flashWant = true
 }
 
 let deskCigar: Entity | null = null
@@ -320,8 +340,17 @@ export function setDeskCigar(visible: boolean): void {
 }
 
 /** an invisible solid box on the desk, in the set's metres (centre x, y, z; size w across, d deep, h tall) */
-function solid(x: number, y: number, z: number, w: number, d: number, h: number) {
+function solid(x: number, y: number, z: number, w: number, d: number, h: number): Entity {
   const e = engine.addEntity()
   Transform.create(e, { position: officePoint(x, y, z), scale: Vector3.create(w, h, d) })
   MeshCollider.setBox(e)
+  return e
+}
+/** the mug's solid where it stands: gone once he swats the mug off its place, back for a new run */
+let mugHome: Entity | null = null
+let mugHomeSize: Vector3 | null = null
+export function mugAtHome(on: boolean): void {
+  if (!mugHome) return
+  if (!mugHomeSize) mugHomeSize = Transform.get(mugHome).scale
+  Transform.getMutable(mugHome).scale = on ? mugHomeSize : Vector3.Zero()
 }

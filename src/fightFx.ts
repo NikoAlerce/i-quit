@@ -417,9 +417,19 @@ export function elevatorLight(open: number): void {
   tr.scale = Vector3.create(Math.max(0.5, LEAF * 2 * ease) / 0.32, len, 1)
   emitterOn(lift.dust, ease > 0.3)
 }
-/** (the elevator stands at the end of the office from the start: made with the fight's effects) */
+/** (the elevator's lit cab and doors are made with the fight's effects and stay hidden until the ending) */
 export function setupLift(): void {
   if (!lift) lift = makeLift()
+  showLift(false)
+}
+/** the lit cab and its doors shown (the ending) or hidden (the fight: an orange box at the back otherwise) */
+export function showLift(on: boolean): void {
+  if (!lift) lift = makeLift()
+  for (const e of [lift.cab, ...lift.doors]) Transform.getMutable(e).scale = on ? Vector3.One() : Vector3.Zero()
+  if (!on) {
+    park(lift.floor)
+    emitterOn(lift.dust, false)
+  }
 }
 
 // ───────────────────────── the clock of all of it ─────────────────────────

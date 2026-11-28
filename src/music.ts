@@ -16,7 +16,7 @@ let playing: Track | '' = ''
 
 function wanted(): Track | '' {
   const s = Fight.state as string
-  if (s === 'dying') return '' // silence under his last words
+  if (s === 'dying' || Fight.crawl > 0) return '' // silence in the last blow's crawl and under his last words
   if (s === 'wait' || s === 'won') return 'calm'
   return Fight.phase >= 2 ? 'rage' : 'fight'
 }
