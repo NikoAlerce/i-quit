@@ -364,6 +364,70 @@ bpy.ops.mesh.select_all(action='SELECT')
 bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.5, repeat=int(os.environ.get('SMOOTH', 4)))
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+
+
+def make_collar_back():
+    """The inside of his collar, closed: seen from above or behind with his head hung low, the suit's neck opening
+    showed the hollow inside of the jacket. A dark shirt back fills the opening just below the collar's inner edge,
+    sagging a little like cloth, with the neck's vertebrae coming up through it. It follows the chest, as the
+    collar does. The ring is the collar's innermost cloth, sector by sector round the neck."""
+    co_ = np.array([v.co[:] for v in suit.data.vertices])
+    ctr = np.array([0.0, 0.035])
+    d_ = co_[:, :2] - ctr
+    r_ = np.hypot(d_[:, 0], d_[:, 1])
+    band = (co_[:, 2] > 1.48) & (co_[:, 2] < 1.62) & (r_ > 0.045) & (r_ < 0.14)
+    ang = np.arctan2(d_[:, 1], d_[:, 0])
+    N_ = 48
+    ring = []
+    for i in range(N_):
+        a0 = -math.pi + 2 * math.pi * i / N_
+        m_ = band & (np.abs(((ang - a0 + math.pi) % (2 * math.pi)) - math.pi) < math.pi / N_ * 1.5)
+        if not m_.any():
+            ring.append(None)
+            continue
+        j = np.where(m_)[0][np.argmin(r_[m_])]
+        ring.append(Vector((ctr[0] + (r_[j] - 0.004) * math.cos(a0), ctr[1] + (r_[j] - 0.004) * math.sin(a0), co_[j, 2] - 0.012)))
+    for i in range(N_):   # gaps (no cloth in a sector) take their neighbours' mean
+        if ring[i] is None:
+            a_, b_ = ring[(i - 1) % N_], ring[(i + 1) % N_]
+            ring[i] = (a_ + b_) / 2 if a_ and b_ else Vector((ctr[0], ctr[1], 1.55))
+    bm_ = bmesh.new()
+    rnd = random.Random(5)
+    rings = []
+    for t_ in (1.0, 0.66, 0.33):     # three rings in, each a little lower: the cloth's sag, with a few soft folds
+        cz = sum(p_.z for p_ in ring) / N_
+        rings.append([bm_.verts.new(Vector((ctr[0] + (p_.x - ctr[0]) * t_, ctr[1] + (p_.y - ctr[1]) * t_,
+                                            p_.z * t_ + cz * (1 - t_) - 0.03 * (1 - t_) + rnd.uniform(-0.002, 0.002) * (1 - t_))))
+                      for p_ in ring])
+    mid = bm_.verts.new(Vector((ctr[0], ctr[1], sum(p_.z for p_ in ring) / N_ - 0.035)))
+    for ra, rb in zip(rings, rings[1:]):
+        for i in range(N_):
+            bm_.faces.new((ra[i], ra[(i + 1) % N_], rb[(i + 1) % N_], rb[i]))
+    for i in range(N_):
+        bm_.faces.new((rings[-1][i], rings[-1][(i + 1) % N_], mid))
+    bmesh.ops.recalc_face_normals(bm_, faces=bm_.faces)
+    me_ = bpy.data.meshes.new('collar-back')
+    bm_.to_mesh(me_)
+    bm_.free()
+    for p_ in me_.polygons:
+        p_.use_smooth = True
+        if p_.normal.z < 0:
+            p_.flip()
+    o_ = bpy.data.objects.new('collar-back', me_)
+    col.objects.link(o_)
+    m_ = bpy.data.materials.new('CollarBack')
+    m_.use_nodes = True
+    b_ = principled(m_)
+    b_.inputs['Base Color'].default_value = (0.012, 0.012, 0.015, 1)
+    b_.inputs['Roughness'].default_value = 0.9
+    b_.inputs['Emission Color'].default_value = (0.018, 0.018, 0.022, 1)   # (the Explorer shows only emission)
+    b_.inputs['Emission Strength'].default_value = 1.0
+    me_.materials.append(m_)
+    o_.vertex_groups.new(name='chest').add(list(range(len(me_.vertices))), 1.0, 'REPLACE')
+    print('COLLAR back', len(me_.polygons), 'faces, ring radius', round(sum((p_ - Vector((ctr[0], ctr[1], p_.z))).length for p_ in ring) / N_, 3))
+    return o_
+
+
 for o in (suit, bones, skull):
     o.parent = rig
     m = o.modifiers.new('rig', 'ARMATURE')
@@ -1012,6 +1076,13 @@ def bake_lit():
          (1.0, 0.45, 0.12), 0.05)
     # a broad soft light above on the lamp's side, for the sheen on the brow and crown
     only(lamp('AREA', (-0.45, -0.55, 2.05), 1.6 * k, (1.0, 0.85, 0.7), 0.5, aim=(0.0, -0.05, 1.78)), skull)
+    # Bent over (the tantrum's hold, the breath's winded hang) his crown, the back of the skull and the tops of his
+    # shoulders face the players: a broad warm light from above and a little in front gives them enough to read, while
+    # the face's own light and its dark orbits stay as they were (it comes from above the brow, the orbits stay shut)
+    only(lamp('AREA', (0.0, -0.20, 2.32), 1.8 * float(os.environ.get('CROWN', 1.0)), (1.0, 0.82, 0.62), 0.8,
+              aim=(0.0, -0.01, 1.80)), skull)
+    only(lamp('AREA', (0.0, -0.30, 2.05), 1.4 * float(os.environ.get('SHOULDERS', 1.0)), stage.LAMP_COLOR, 1.0,
+              aim=(0.0, 0.08, 1.42)), suit)
     # the cold rim from behind and above: shoulders and the skull's crown only
     rim = float(os.environ.get('RIM', 1.0))
     # (from high above and only a little behind: the shoulders' tops and the crown catch it, while the back and the
@@ -1241,10 +1312,163 @@ def make_weave_shell():
     return o
 
 
+collar_back = make_collar_back()
+collar_back.parent = rig
+collar_back.modifiers.new('rig', 'ARMATURE').object = rig
+
 if os.environ.get('EXPORT'):
     bake_lit()
     if not os.environ.get('NO_WEAVE'):
         weave_shell = make_weave_shell()
+
+
+
+# ───────────────────────── his fists ─────────────────────────
+# The hands are single rigid pieces (open skeleton hands). A closed fist of each is made here from the same bones: the
+# hand's pieces are found (each phalanx is its own island), chained finger by finger from the knuckles out, and each
+# finger is curled into the palm joint by joint (the thumb folded over them). The fist is a copy of the hand on a bone
+# of its own ('fistP' / 'fistN', at the hand); the open hand moves to 'openP' / 'openN'. A clip shows one or the other
+# by scale (0 hides), the way the cigar appears in his hand. Made after the bake: the copy keeps the hand's baked light.
+FIST = (float(os.environ.get('FIST_MCP', 85)), float(os.environ.get('FIST_PIP', 100)), float(os.environ.get('FIST_DIP', 65)))
+
+
+def make_fists():
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode='EDIT')
+    for sd in 'PN':
+        hb_ = ad.edit_bones['hand' + sd]
+        for nm_ in ('open' + sd, 'fist' + sd):
+            b_ = ad.edit_bones.new(nm_)
+            b_.head, b_.tail, b_.roll = hb_.head.copy(), hb_.tail.copy(), hb_.roll
+            b_.parent = hb_
+    bpy.ops.object.mode_set(mode='OBJECT')
+    me_ = bones.data
+    bm_ = bmesh.new()
+    bm_.from_mesh(me_)
+    bm_.verts.ensure_lookup_table()
+    bm_.faces.ensure_lookup_table()
+    for sd in 'PN':
+        for nm_ in ('open' + sd, 'fist' + sd):
+            if nm_ not in bones.vertex_groups:
+                bones.vertex_groups.new(name=nm_)
+    dl = bm_.verts.layers.deform.active
+    gidx = {g.name: g.index for g in bones.vertex_groups}
+    for sd, sx in (('P', 1), ('N', -1)):
+        gi_ = gidx['hand' + sd]
+        hv = [v for v in bm_.verts if gi_ in v[dl]]
+        hset = set(hv)
+        hf = [f for f in bm_.faces if all(v in hset for v in f.verts)]
+        hb_ = ad.bones['hand' + sd]
+        h0, ax_ = hb_.head_local.copy(), (hb_.tail_local - hb_.head_local).normalized()
+        palm = Vector((-sx, 0, 0))
+        palm = (palm - ax_ * palm.dot(ax_)).normalized()     # the palm faces in, toward his body
+        # the pieces: islands of the hand, welded by position (the source is a soup of loose triangles)
+        key_ = lambda co: (round(co.x, 5), round(co.y, 5), round(co.z, 5))
+        parent_ = {}
+
+        def find(x):
+            while parent_[x] != x:
+                parent_[x] = parent_[parent_[x]]
+                x = parent_[x]
+            return x
+        for f in hf:
+            ks = [key_(v.co) for v in f.verts]
+            for k_ in ks:
+                parent_.setdefault(k_, k_)
+            for k_ in ks[1:]:
+                a_, b_ = find(ks[0]), find(k_)
+                if a_ != b_:
+                    parent_[b_] = a_
+        isl = {}
+        for f in hf:
+            isl.setdefault(find(key_(f.verts[0].co)), []).append(f)
+        pieces = []
+        for faces_ in isl.values():
+            vs = list({v for f in faces_ for v in f.verts})
+            ss = [(v.co - h0).dot(ax_) for v in vs]
+            lo_, hi_ = min(ss), max(ss)
+            pe = sum((v.co for v, s_ in zip(vs, ss) if s_ < lo_ + 0.002), Vector()) / max(1, sum(1 for s_ in ss if s_ < lo_ + 0.002))
+            de = sum((v.co for v, s_ in zip(vs, ss) if s_ > hi_ - 0.002), Vector()) / max(1, sum(1 for s_ in ss if s_ > hi_ - 0.002))
+            pieces.append({'faces': faces_, 'verts': vs, 'lo': lo_, 'hi': hi_, 'prox': pe, 'dist': de, 'n': len(vs)})
+        # phalanges: the pieces beyond the knuckles; chained to the nearest piece ending where they begin
+        phal = [p_ for p_ in pieces if p_['lo'] > 0.040 and p_['n'] > 6]
+        phal.sort(key=lambda p_: p_['lo'])
+        for p_ in phal:
+            cand = [q for q in phal if q is not p_ and q['hi'] < p_['lo'] + 0.004 and (q['dist'] - p_['prox']).length < 0.009]
+            p_['up'] = min(cand, key=lambda q: (q['dist'] - p_['prox']).length) if cand else None
+        roots = [p_ for p_ in phal if p_['up'] is None]
+        chains = []
+        for r_ in roots:
+            ch = [r_]
+            while True:
+                nxt = [q for q in phal if q.get('up') is ch[-1]]
+                if not nxt:
+                    break
+                ch.append(max(nxt, key=lambda q: q['n']))
+            chains.append(ch)
+        chains = [c_ for c_ in chains if len(c_) >= 2]
+        # the thumb: the chain lying furthest to the thumb's side (away from the little finger), and the shortest
+        mids = [sum((p_['prox'] for p_ in c_), Vector()) / len(c_) for c_ in chains]
+        print('FIST', sd, 'pieces', len(pieces), 'phalanges', len(phal), 'chains', [len(c_) for c_ in chains])
+        # the copy, on the fist bone
+        dup = bmesh.ops.duplicate(bm_, geom=hf)
+        vmap = dup['vert_map']
+        new_dl = bm_.verts.layers.deform.active
+        for v in hv:
+            nv = vmap[v]
+            d_ = nv[new_dl]
+            w_ = d_.get(gi_, 1.0)
+            for k_ in list(d_.keys()):
+                del d_[k_]
+            d_[gidx['fist' + sd]] = w_
+        go_ = gidx['open' + sd]
+        for v in hv:
+            d_ = v[dl]
+            w_ = d_.get(gi_, 1.0)
+            del d_[gi_]
+            d_[go_] = w_
+        # curl each finger of the copy, joint by joint (each turn about the joint's place in the open hand)
+        side_c = sum(mids, Vector()) / max(1, len(mids))
+        thumb_i = None
+        twos = [i for i, c_ in enumerate(chains) if len(c_) == 2]
+        if len(twos) == 1:                    # the thumb has two phalanges, the fingers three
+            thumb_i = twos[0]
+        elif len(chains) >= 5:
+            lat = [((m_ - side_c) - ax_ * (m_ - side_c).dot(ax_)) for m_ in mids]
+            spread = [l_.length - 0.5 * (c_[-1]['hi'] - c_[0]['lo']) * 10 for l_, c_ in zip(lat, chains)]
+            thumb_i = max(range(len(chains)), key=lambda i: spread[i])
+        for ci, ch in enumerate(chains):
+            dir_ = (ch[-1]['dist'] - ch[0]['prox']).normalized()
+            axis = dir_.cross(palm)
+            if axis.length < 1e-4:
+                continue
+            axis.normalize()
+            angs = FIST if ci != thumb_i else (float(os.environ.get('THUMB_A', 30)), float(os.environ.get('THUMB_B', 55)), 40.0)
+            for j in reversed(range(len(ch))):    # the tip's joint first: each turn about its joint in the open hand
+                p_ = ch[j]
+                R = Matrix.Translation(p_['prox']) @ Matrix.Rotation(math.radians(angs[min(j, 2)]), 4, axis) @ Matrix.Translation(-p_['prox'])
+                for q in ch[j:]:
+                    for v in q['verts']:
+                        vmap[v].co = R @ vmap[v].co
+            if ci == thumb_i:   # the thumb laid across the curled fingers
+                base_ = ch[0]['prox']
+                R = Matrix.Translation(base_) @ Matrix.Rotation(math.radians(sx * float(os.environ.get('THUMB', 20))), 4, ax_) @ Matrix.Translation(-base_)
+                for q in ch:
+                    for v in q['verts']:
+                        vmap[v].co = R @ vmap[v].co
+    bm_.to_mesh(me_)
+    bm_.free()
+    me_.update()
+    print('FISTS made: bones mesh now', len(me_.polygons), 'faces')
+    if os.environ.get('FISTDUMP'):
+        gf = bones.vertex_groups['fistP'].index
+        tri = [[me_.vertices[i].co[:] for i in p_.vertices] for p_ in me_.polygons
+               if all(any(g.group == gf for g in me_.vertices[i].groups) for i in p_.vertices)]
+        np.save(os.environ['FISTDUMP'], np.array([t_[:3] for t_ in tri]))
+        raise SystemExit
+
+
+make_fists()
 
 # ───────────────────────── motion: Mixamo clips onto his bones ─────────────────────────
 # A Mixamo FBX (its own skeleton, in a T pose) is read frame by frame and each of his bones is given the same turn in
@@ -1336,6 +1560,12 @@ def retarget(path, name, step=1):
         n += 1
     rig.pose.bones['root'].location = (0, 0, 0)  # (the hand-keyed clips move his waist a little: here it stays put)
     rig.pose.bones['root'].keyframe_insert('location', frame=1)
+    for sd in 'PN':   # open hands (the fists hidden)
+        for nm_, sc_ in (('open' + sd, 1.0), ('fist' + sd, 0.0)):
+            rig.pose.bones[nm_].scale = (sc_, sc_, sc_)
+            rig.pose.bones[nm_].keyframe_insert('scale', frame=1)
+            rig.pose.bones[nm_].keyframe_insert('scale', frame=max(1, (f1 - f0) // step + 1))
+            rig.pose.bones[nm_].scale = (1, 1, 1)
     cg = rig.pose.bones['cigar']
     cg.scale = (0, 0, 0)
     cg.keyframe_insert('scale', frame=1)
@@ -1371,6 +1601,14 @@ def villain_clips():
             b.rotation_quaternion = Quaternion() if 'Twist' in b.name else base[b.name]
             b.scale = (1, 1, 1)
             b.location = (0, 0, 0)
+        for sd in 'PN':
+            pbx['fist' + sd].scale = (0, 0, 0)
+        bpy.context.view_layer.update()
+
+    def fist(sd, on=True):
+        """show the closed fist of arm sd in place of the open hand (or the open hand again)"""
+        pbx['fist' + sd].scale = (1, 1, 1) if on else (0, 0, 0)
+        pbx['open' + sd].scale = (0, 0, 0) if on else (1, 1, 1)
         bpy.context.view_layer.update()
 
     def hinge_(name, deg, point, axis='X'):
@@ -1427,6 +1665,9 @@ def villain_clips():
             pbx[nm_].keyframe_insert('rotation_quaternion', frame=f)
         pbx['root'].keyframe_insert('location', frame=f)
         pbx['cigar'].keyframe_insert('scale', frame=f)
+        for sd in 'PN':
+            pbx['fist' + sd].keyframe_insert('scale', frame=f)
+            pbx['open' + sd].keyframe_insert('scale', frame=f)
 
     def flicker(length, boost=None):
         for n in range(0, length, 2):
@@ -1445,6 +1686,10 @@ def villain_clips():
         return act
 
     def finish(name, act, length):
+        for fc in act.fcurves:   # the hand swaps (open / fist) are instant
+            if fc.data_path.startswith(('pose.bones["fist', 'pose.bones["open')) and fc.data_path.endswith('scale'):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'CONSTANT'
         rig.animation_data.action = None
         tr = rig.animation_data.nla_tracks.new()
         tr.name = name
@@ -1463,8 +1708,11 @@ def villain_clips():
     # to find their lowest point in a pose (each moves rigidly with its bone, near enough for the sleeve)
     _bn = {g.index: g.name for g in bones.vertex_groups}
     _sn = {g.index: g.name for g in suit.vertex_groups}
-    HAND_PTS = {sd: np.array([v.co[:] + (1.0,) for v in bones.data.vertices if any(_bn.get(g.group) == 'hand' + sd for g in v.groups)])
+    HAND_PTS = {sd: np.array([v.co[:] + (1.0,) for v in bones.data.vertices if any(_bn.get(g.group) == 'open' + sd for g in v.groups)])
                 for sd in 'PN'}
+    FIST_PTS = {sd: np.array([v.co[:] + (1.0,) for v in bones.data.vertices if any(_bn.get(g.group) == 'fist' + sd for g in v.groups)])
+                for sd in 'PN'}
+    hand_pts = lambda sd: FIST_PTS[sd] if pbx['fist' + sd].scale[0] > 0.5 else HAND_PTS[sd]
     SLEEVE_PTS = {sd: np.array([v.co[:] + (1.0,) for v in suit.data.vertices
                                 if sum(g.weight for g in v.groups if _sn.get(g.group) in ('forearm' + sd, 'forearmTwist' + sd)) > 0.6])
                   for sd in 'PN'}
@@ -1485,7 +1733,7 @@ def villain_clips():
         for f in range(1, length + 1):
             scene.frame_set(f)
             for sd in 'PN':
-                low = lambda: min(low_of('hand' + sd, HAND_PTS[sd]), low_of('forearm' + sd, SLEEVE_PTS[sd]))
+                low = lambda: min(low_of('hand' + sd, hand_pts(sd)), low_of('forearm' + sd, SLEEVE_PTS[sd]))
                 if low() >= DESK_TOP + 0.001:
                     continue
                 for bn in ('hand' + sd, 'forearm' + sd, 'upperarm' + sd):
@@ -1512,7 +1760,7 @@ def villain_clips():
         z = DESK_TOP + 0.04 + lift
         for _ in range(3):
             reach(sd, (spot[0], spot[1], z), pole, hand_dir)
-            z += DESK_TOP + 0.003 + lift - low_of('hand' + sd, HAND_PTS[sd])
+            z += DESK_TOP + 0.003 + lift - low_of('hand' + sd, hand_pts(sd))
         reach(sd, (spot[0], spot[1], z), pole, hand_dir)
 
     def forearm_flat(sd, elbow_dir, fore_dir, hand_down=0.25):
@@ -1536,7 +1784,7 @@ def villain_clips():
         for i in range(36):
             hd = -0.6 + i * 0.05
             aim_('hand' + sd, Vector((fore_dir[0], fore_dir[1], -hd)))
-            if low_of('hand' + sd, HAND_PTS[sd]) >= DESK_TOP + 0.003:
+            if low_of('hand' + sd, hand_pts(sd)) >= DESK_TOP + 0.003:
                 best = hd
         aim_('hand' + sd, Vector((fore_dir[0], fore_dir[1], -best)))
 
@@ -1669,30 +1917,38 @@ def villain_clips():
     TS = (0.25, -0.36)                        # where each fist lands, every pound (his metres, x = +- this)
     TP = [float(v) for v in os.environ.get('TANTP', '46,18,16,34,28').split(',')]
 
+    FIST_DIR = lambda sx: (sx * 0.05, -0.75, -0.65)   # the fist's knuckles brought down onto the desk
+
     def rage_up(k=1.0, jaw_deg=10):
+        """both fists hauled up over his head, chest reared back, the skull tipped back screaming at the ceiling"""
         reset()
         hide_cigar()
-        straighten(0.5)
-        turn_('chest', 'X', -8 * k)
-        turn_('neck', 'X', 4)
-        turn_('head', 'X', 8)
+        straighten(0.6)
+        turn_('spine', 'X', -3 * k)
+        turn_('chest', 'X', -13 * k)
+        turn_('neck', 'X', 4 - 6 * k)
+        turn_('head', 'X', 8 - 14 * k)
         for sd, sx in (('P', 1), ('N', -1)):
-            aim_('upperarm' + sd, (sx * 0.5, -0.25, 0.25 + 0.6 * k))
-            aim_('forearm' + sd, (sx * 0.1, -0.55, 0.3 + 0.55 * k))
-            aim_('hand' + sd, (sx * 0.05, -0.6, 0.6))
+            fist(sd)
+            aim_('upperarm' + sd, Vector((sx * 0.5, -0.25, 0.25)).lerp(Vector((sx * 0.32, 0.18, 0.93)), k))
+            aim_('forearm' + sd, Vector((sx * 0.1, -0.55, 0.3)).lerp(Vector((-sx * 0.12, 0.35, 0.93)), k))
+            aim_('hand' + sd, Vector((sx * 0.05, -0.6, 0.6)).lerp(Vector((-sx * 0.1, 0.3, 0.95)), k))
         jaw(jaw_deg)
 
-    def pound_both(rebound=0.0, jaw_deg=14):
+    def pound_both(rebound=0.0, jaw_deg=14, drive=1.0):
+        """both hands slammed down on the same two spots; drive > 1 the body still coming down past them (the
+        squash at the impact), < 1 on its way"""
         reset()
         hide_cigar()
         straighten(1.0)
-        hinge_('root', 10, EDGE_Q)
-        turn_('spine', 'X', 6)
-        turn_('chest', 'X', 8)
-        turn_('neck', 'X', 6)
-        turn_('head', 'X', 12)
+        hinge_('root', 16 * drive, EDGE_Q)
+        turn_('spine', 'X', 8 * drive)
+        turn_('chest', 'X', 12 * drive)
+        turn_('neck', 'X', 8 * drive)
+        turn_('head', 'X', 18 * drive)      # the head snaps down with the blow
         for sd, sx in (('P', 1), ('N', -1)):
-            fist_to(sd, (sx * TS[0], TS[1]), (sx * 1.0, 0.5, 0.3), (sx * 0.1, -0.9, -0.25), rebound)
+            fist(sd)
+            fist_to(sd, (sx * TS[0], TS[1]), (sx * 1.0, 0.5, 0.3), FIST_DIR(sx), rebound)
         jaw(jaw_deg)
 
     def roar(shake=0.0, jaw_deg=42):
@@ -1703,6 +1959,7 @@ def villain_clips():
         turn_('neck', 'X', -12)
         turn_('head', 'X', -30 - shake)       # the skull thrown back
         for sd, sx in (('P', 1), ('N', -1)):
+            fist(sd)
             aim_('upperarm' + sd, (sx * 0.8, -0.15, -0.35))
             aim_('forearm' + sd, (sx * 0.45, -0.65, 0.35))
             aim_('hand' + sd, (sx * 0.2, -0.7, 0.5))
@@ -1735,15 +1992,19 @@ def villain_clips():
     rage_up(1.0, 16)
     key_all(10)
     for n_, fp in enumerate(T_POUNDS):
-        pound_both(0.0, 20)
+        pound_both(0.14, 26, 0.55)            # coming down fast
+        key_all(fp - 2)
+        pound_both(0.0, 30, 1.15)             # the blow: the body drives on past the stopped hands
         key_all(fp)
-        pound_both(0.012, 18)                 # the rebound
+        pound_both(0.014, 22, 0.95)           # the rebound
         key_all(fp + 2)
-        pound_both(0.0, 16)
-        key_all(fp + 4)
+        pound_both(0.0, 18, 1.0)
+        key_all(fp + 3)
         if n_ < 2:
-            rage_up(0.75, 14)
-            key_all(fp + 10)
+            rage_up(0.6, 16)                  # hauled straight back up
+            key_all(fp + 6)
+            rage_up(1.0, 20)                  # a beat at the top
+            key_all(fp + 9)
     roar(0, 30)
     key_all(T_ROAR[0] - 4)
     for i, f in enumerate(range(T_ROAR[0], T_ROAR[1] + 1, 4)):
@@ -1774,7 +2035,7 @@ def villain_clips():
     #    scytheL starts on the players' left (his right arm, x < 0) and sweeps to their right; scytheR is its mirror ──
     SL = 95
     S_DOWN, S_GO, S_END, S_UP = 22, 30, 60, 78
-    SA = [float(v) for v in os.environ.get('SCYP', '72,68,44,14,12').split(',')]   # start / end angle, bend
+    SA = [float(v) for v in os.environ.get('SCYP', '80,86,44,14,12,0.14').split(',')]   # start / end angle, bend, slide
     for nm_s, sd, sx in (('scytheL', 'N', -1), ('scytheR', 'P', 1)):
         od = 'P' if sd == 'N' else 'N'
         act = new_clip(nm_s)
@@ -1786,12 +2047,15 @@ def villain_clips():
             hide_cigar()
             straighten(k)
             hinge_('root', SA[2] * k, EDGE_Q)
+            r_ = pbx['root']                         # his waist slides along the desk's back edge with the arm
+            r_.matrix = Matrix.Translation((SA[5] * ang / 90.0 * k, 0, 0)) @ r_.matrix
+            bpy.context.view_layer.update()
             turn_('spine', 'X', SA[3] * k)
             turn_('chest', 'X', SA[4] * k)
             turn_('chest', 'Y', sx * 7 * k)          # the sweeping shoulder dropped toward the desk
-            turn_('chest', 'Z', 0.45 * ang * k)
+            turn_('chest', 'Z', 0.5 * ang * k)
             turn_('head', 'Z', 0.3 * ang * k)
-            fist_to(od, (-sx * 0.42, -0.2), (-sx * 1.0, 0.5, 0.3), (-sx * 0.1, -0.9, -0.3), 0.004)
+            fist_to(od, (-sx * 0.48, -0.19), (-sx * 1.0, 0.5, 0.3), (-sx * 0.1, -0.9, -0.3), 0.004)
 
         def radial(ang):
             a_ = math.radians(ang)
@@ -1831,9 +2095,8 @@ def villain_clips():
         on_desk(A1)
         jaw(8)
         key_all(S_END + 6)
-        sbody(0.5, A1 * 0.5)
-        aim_('upperarm' + sd, (-sx * 0.2, -0.6, -0.2))
-        aim_('forearm' + sd, (-sx * 0.2, -0.8, 0.3))
+        sbody(0.55, A1 * 0.5)                   # the arm drawn back in off the desk as he straightens
+        fist_to(sd, (-sx * 0.12, -0.33), (sx * 1.0, 0.5, 0.2), (-sx * 0.3, -0.9, -0.2), 0.05)
         jaw(4)
         key_all(S_UP)
         lean_pose(0, 0)
@@ -1856,6 +2119,7 @@ def villain_clips():
         def body(k, look=1.0, shake=0.0):
             reset()
             hide_cigar()
+            fist(sd)                          # the striking hand clenched from the wind-up on
             straighten(0.8 * k)
             hinge_('root', 22 * k, EDGE_Q)
             turn_('spine', 'X', 8 * k)
@@ -1867,42 +2131,66 @@ def villain_clips():
             fist_to(od, (-sx * 0.33, -0.34), (-sx * 1.0, 0.5, 0.3), (-sx * 0.1, -0.9, -0.25))
 
         def raised(k, back=0.0):
-            for_ = Vector((sx * 0.3, 0.1 + 0.25 * back, 0.95))
-            aim_('upperarm' + sd, Vector((sx * 0.45, -0.1, 0.35)).lerp(for_, k))
-            aim_('forearm' + sd, Vector((sx * 0.2, -0.5, 0.2)).lerp(Vector((sx * 0.0, 0.2 + 0.3 * back, 0.95)), k))
-            aim_('hand' + sd, (0, -0.2 + 0.4 * back * k, 1.0))
+            """the striking arm up: k = 1 high over his head, back = 1 cocked far behind it (the fist behind the skull)"""
+            up_ = Vector((sx * 0.28, 0.12 + 0.30 * back, 0.95))
+            aim_('upperarm' + sd, Vector((sx * 0.45, -0.1, 0.35)).lerp(up_, k))
+            aim_('forearm' + sd, Vector((sx * 0.2, -0.5, 0.2)).lerp(Vector((-sx * 0.05, 0.35 + 0.55 * back, 0.75 - 0.6 * back)), k))
+            aim_('hand' + sd, Vector((sx * 0.1, -0.5, 0.3)).lerp(Vector((0, 0.6 + 0.3 * back, 0.3 - 0.5 * back)), k))
+
+        def coil(c):
+            """the chest and shoulders turning into the blow: the striking shoulder drawn back and up, the chest
+            reared, the body leaning away from the arm"""
+            turn_('spine', 'Z', sx * 6 * c)
+            turn_('chest', 'Z', sx * 18 * c)
+            turn_('chest', 'X', -12 * c)
+            turn_('chest', 'Y', -sx * 5 * c)
+            fist_to(od, (-sx * 0.33, -0.34), (-sx * 1.0, 0.5, 0.3), (-sx * 0.1, -0.9, -0.25))   # still braced
 
         lean_pose(0, 0)
         key_all(1)
         body(0.2, 0.5)
-        raised(0.4)
+        coil(0.3)
+        look_at(spot3)
+        raised(0.45)
         jaw(6)
         key_all(10)
-        body(0.0, 1.0)
-        turn_('chest', 'X', -6)               # draws up, the fist high
-        look_at(spot3)
-        raised(1.0)
-        jaw(10)
+        body(0.0, 0.0)
+        coil(0.85)
+        look_at(spot3, 0.5)                   # the head leads: eyes on the spot
+        raised(1.0, 0.6)
+        jaw(12)
+        key_all(22)
+        body(0.0, 0.0)
+        coil(1.0)
+        look_at(spot3, 0.5)
+        raised(1.0, 0.95)                     # the top: a beat of stillness, the fist behind his skull
+        jaw(16)
         key_all(26)
-        body(0.0, 1.0)
-        turn_('chest', 'X', -8)
-        look_at(spot3)
-        raised(1.0, 1.0)                      # cocked further back
-        jaw(14)
-        key_all(34)
-        body(0.7, 1.0)
-        fist_to(sd, (spot[0], spot[1] + 0.06), (sx * 1.0, 0.4, 0.4), (0, -0.85, -0.5), 0.10)
+        body(0.0, 0.0)
+        coil(1.04)
+        look_at(spot3, 0.5)
+        raised(1.0, 1.0)
         jaw(18)
-        key_all(41)
-        for f, lift, jd in ((P_HIT, 0.0, 20), (P_HIT + 2, 0.015, 16), (P_HOLD[0], 0.0, 12)):
-            body(1.0)
-            fist_to(sd, spot, (sx * 1.0, 0.4, 0.3), (0, -0.9, -0.3), lift)
+        key_all(34)
+        body(0.45, 1.0)                       # it comes: the shoulder whips round first
+        coil(0.4)
+        look_at(spot3)
+        raised(0.85, 0.2)
+        jaw(22)
+        key_all(39)
+        body(1.0, 1.0)
+        fist_to(sd, (spot[0], spot[1] + 0.06), (sx * 1.0, 0.4, 0.4), (0, -0.85, -0.5), 0.06)
+        jaw(24)
+        key_all(42)
+        for f, lift, jd, kk in ((P_HIT, 0.0, 26, 1.12), (P_HIT + 2, 0.015, 18, 0.96), (P_HOLD[0], 0.0, 12, 1.0)):
+            body(kk)                          # the body drives on past the stopped hand, then settles
+            fist_to(sd, spot, (sx * 1.0, 0.4, 0.3), (0, -0.75, -0.65), lift)
             jaw(jd)
             key_all(f)
         TRE = (P_HOLD[1] - P_HOLD[0]) / 5.0
         for f in range(P_HOLD[0] + 5, P_HOLD[1] + 1, 5):
             body(1.0, shake=0.6 * math.sin(2 * math.pi * (f - P_HOLD[0]) / TRE))
-            fist_to(sd, spot, (sx * 1.0, 0.4, 0.3), (0, -0.9, -0.3))
+            fist_to(sd, spot, (sx * 1.0, 0.4, 0.3), (0, -0.75, -0.65))
             jaw(12 + 3 * math.sin(2 * math.pi * (f - P_HOLD[0]) / 25))
             key_all(f)
         body(0.6, 0.6)
@@ -2135,7 +2423,7 @@ def track_clips(lengths):
     fore_v = {sd: [v.index for v in suit.data.vertices
                    if sum(g.weight for g in v.groups if gnames.get(g.group, '') in ('forearm' + sd, 'forearmTwist' + sd)) > 0.6]
               for sd in 'PN'}
-    hand_v = {sd: [v.index for v in bones.data.vertices if any(bnames.get(g.group) == 'hand' + sd for g in v.groups)]
+    hand_v = {sd: [v.index for v in bones.data.vertices if any(bnames.get(g.group) in ('open' + sd, 'fist' + sd) for g in v.groups)]
               for sd in 'PN'}
     gh = skull.vertex_groups['head'].index
     head_pts = np.array([v.co[:] + (1.0,) for v in skull.data.vertices if any(g.group == gh and g.weight > 0.5 for g in v.groups)])
@@ -2435,7 +2723,7 @@ if not os.environ.get('REST') and not CLIP:
     aim('handP', (-0.15, -0.75, 0.65))
 bpy.ops.object.mode_set(mode='OBJECT')
 
-if os.environ.get('EXPORT'):
+if os.environ.get('EXPORT') and not os.environ.get('NOGLB'):   # (NOGLB=1: bake, then render strips, write nothing)
     rig.animation_data.action = None
     for tr in rig.animation_data.nla_tracks:
         tr.mute = False
@@ -2444,7 +2732,7 @@ if os.environ.get('EXPORT'):
         b_.scale = (1, 1, 1)
         b_.location = (0, 0, 0)
     bpy.ops.object.select_all(action='DESELECT')
-    for o in (rig, suit, bones, eyes, cigar_held, skull, *flame_objs.values(), *([weave_shell] if weave_shell else [])):
+    for o in (rig, suit, bones, eyes, cigar_held, skull, collar_back, *flame_objs.values(), *([weave_shell] if weave_shell else [])):
         o.select_set(True)
     bpy.context.view_layer.objects.active = rig
     out_glb = os.path.join(ROOT, 'assets', 'models', 'boss.glb')
@@ -2709,6 +2997,13 @@ except Exception as e:
     print('no bloom:', e)
 scene.render.image_settings.file_format = 'PNG'
 scene.render.filepath = os.path.join(OUT, os.environ.get('NAME', 'boss-real') + '.png')
+if os.environ.get('EMIT_ONLY'):  # what the Explorer shows: only the baked emission (no lamp lights anything there)
+    for o in list(scene.objects):
+        if o.type == 'LIGHT':
+            o.hide_render = True
+    world.node_tree.nodes['Background'].inputs[0].default_value = (0, 0, 0, 1)
+    scene.view_settings.view_transform = 'Standard'
+    scene.view_settings.look = 'None'
 if CLIP:  # a strip of moments of the clip, to judge the motion
     scene.eevee.taa_render_samples = 8
     scene.eevee.use_raytracing = False

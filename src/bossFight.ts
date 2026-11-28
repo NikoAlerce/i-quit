@@ -177,7 +177,9 @@ export const Fight = {
   /** seconds of a flare on the gauge: you just provoked him */
   provoked: 0,
   /** what provoked him last ('ember' | 'bait' | 'clean'), for the HUD's word */
-  provokedBy: ''
+  provokedBy: '',
+  /** times this player was hurt this run (shown when you win) */
+  hurts: 0
 }
 
 // ───────────────────────── tuning ─────────────────────────
@@ -211,7 +213,7 @@ const RAGE = {
   bait: 0.4, // his fist (stamp or slam) brought down on fire: a player stood there and stepped away in time
   clean: 0.35, // a whole chain of his moves with nobody hurt
   hurt: -0.1, // each time he hurts somebody
-  after: 0.34 // where it starts again after a tantrum (stomped or not)
+  after: 0.35 // where it starts again after a tantrum (stomped or not): one ember from full
 }
 /** TEST: the gauge starts here every run (0 in play) */
 const TEST_RAGE = 0
@@ -220,7 +222,7 @@ const TEST_RAGE = 0
 const TANTRUM = { pounds: [18 / 30, 32 / 30, 46 / 30], roar: 56 / 30, down: 94 / 30, hold: 100 / 30, holdEnd: 250 / 30, len: 295 / 30 }
 const POUNDS: Record<Phase, number> = { 1: 2, 2: 3, 3: 3 } // how many of his pounds send a shockwave
 /** where the pounding lands (between his fists, pivot's metres) */
-const POUND_MID = Vector3.create(0, 0, -8) // his open hands slap at (5.1, 0, -8.3) and (-5.0, 0, -7.7)
+const POUND_MID = Vector3.create(0, 0, -9) // between his fists, which land at (+-5.1, 0, -9.0)
 const SLUMP_TIP = 0 // the clip does it all (kept to tip a placeholder pose)
 const SLUMP_T: Record<Phase, number> = { 1: 6.5, 2: 5.5, 3: 5 } // seconds his skull stays down
 const PIN_HOLD = 3 // a second player on the pin keeps it down this much longer at most
@@ -235,6 +237,12 @@ const SLUMP_FISTS = [
   { at: Vector3.create(-5.8, 0, -13.8), half: 0.7, long: 2.1, top: 2.5 },
   { at: Vector3.create(5.8, 0, -13.8), half: 0.7, long: 2.1, top: 2.5 }
 ]
+/** his upper arms in the hold, from the elbow (on the desk, 1.5 m) up to the shoulder (5.5 m): a slope you can jump onto
+ *  from the forearm, from where the skull is a jump across (shoulder and elbow joints from the clip; the arm ~1.8 m thick) */
+const SLUMP_ARMS = [
+  { from: Vector3.create(-6.05, 1.5, -11.7), to: Vector3.create(-4.1, 5.5, -9.0) },
+  { from: Vector3.create(6.05, 1.5, -11.7), to: Vector3.create(4.1, 5.5, -9.0) }
+]
 /** his hands flat on the desk in the hold (centre, top height): the first step up */
 const SLUMP_HANDS = [Vector3.create(-5.3, 1.1, -17), Vector3.create(5.3, 1.1, -17)]
 /** where the second player stands to hold his head down (his left side, on the desk) */
@@ -242,7 +250,7 @@ const PIN_AT = Vector3.create(-10, 0, -17)
 // ── a POUND: the animator's `poundP` / `poundN` (160 frames): one fist wound up long, impact at 44, planted 49-124,
 //    lifted 136, idle 160. Where the fist lies on the desk (wrist bone at the impact, the knuckles 2 m on) ──
 const POUND = { at: 44 / 30, planted: 49 / 30, lift: 124 / 30, len: 160 / 30 }
-const POUND_FIST: Record<string, Vector3> = { poundP: Vector3.create(1.2, 0, -10.8), poundN: Vector3.create(-1.6, 0, -10.1) } // the planted hand's middle
+const POUND_FIST: Record<string, Vector3> = { poundP: Vector3.create(1.2, 0, -10.6), poundN: Vector3.create(-1.2, 0, -10.6) } // the closed fist's middle (wrist -9.6, knuckles -11.4)
 const POUND_R = 3.2 // what the fist itself hurts round where it lands
 const POUND_HOLD_SPEED = 2.5 // the planted part of the clip runs this much faster (he does not wait there long)
 /** the jump for the whole fight (the default is 1 m: too low for his scale) */
@@ -301,7 +309,7 @@ const LANE_SHOW_HALF = 2.0
 const JUMP_CLEAR = 0.25
 const LANE_GRACE = 0.2
 const BREATH_SPEED: Record<Phase, number> = { 1: 0.8, 2: 0.8, 3: 0.9 }
-const BREATH_ARC: Record<Phase, number> = { 1: 42, 2: 42, 3: 50 }
+const BREATH_ARC: Record<Phase, number> = { 1: 28, 2: 28, 3: 32 } // the pivot's share of the sweep (his head adds 14.5 each way)
 const LANE_FAR = 42
 const LANE_HALF = 2.6 // half the blast's width (thick: you cannot jump it)
 const BLAST_FROM = 10 // where it burns along the desk from (his mouth is 14.9 m out, 5.4 m up; the heat reaches under it)
@@ -514,7 +522,7 @@ function framing(): { at: Vector3[]; target: Vector3 | null; skull: Vector3; mod
   const sk = skullNow()
   const m = Fight.move
   // pulled back while a blow's mark or a shockwave must be read
-  const read = ((m === 'slam' || m === 'stamp' || m === 'flick') && !done) || (m === 'tantrum' && !slump && !slumpDone)
+  const read = ((m === 'slam' || m === 'stamp' || m === 'flick' || m === 'sweep' || m === 'breath') && !done) || (m === 'tantrum' && !slump && !slumpDone)
   const mode: Framing = slump ? 'slump' : read ? 'read' : 'near'
   return { at, target: s.target ? positionOf(s.target) : null, skull: Vector3.create(sk.x, sk.y + 2, sk.z), mode }
 }
@@ -552,6 +560,7 @@ function hurtPlayer(from: Vector3, power: number, what: string) {
   if (!p) return
   safe = 1.6
   Fight.hearts -= 1
+  Fight.hurts += 1
   hurtThisRun = true
   lastSeqHurt = fight().seq
   console.log(`[fight] hurt by ${what} (${Fight.move}) at ${xyz(p)} hearts=${Fight.hearts}`)
@@ -656,6 +665,14 @@ function slumpDown(seq: number) {
     st.position = Vector3.create(w.x, DESK.y + h.y / 2, w.z)
     st.scale = Vector3.create(1.6, h.y, 2)
   })
+  SLUMP_ARMS.forEach((a, i) => {
+    const f = worldAt(a.from, 0, 0, 0)
+    const t = worldAt(a.to, 0, 0, 0)
+    const st = Transform.getMutable(stepBoxes[SLUMP_FISTS.length + SLUMP_HANDS.length + i])
+    st.position = Vector3.lerp(f, t, 0.5)
+    st.rotation = Quaternion.fromLookAt(f, t)
+    st.scale = Vector3.create(1.8, 1.8, Vector3.distance(f, t))
+  })
   if (Fight.crew > 1) {
     const pw = worldAt(PIN_AT, 0, 0, 0)
     lay(pinRing, pw.x, pw.z, 5, 5, 0, 0.1)
@@ -757,6 +774,7 @@ function resetLocal() {
   Fight.vulnerable = ''
   Fight.clockedOut = ''
   Fight.stolen = 0
+  Fight.hurts = 0
   Fight.prompt = ''
   phaseSeen = 1
   emberSeq = -1
@@ -1036,11 +1054,11 @@ function runMove(dt: number, p: Vector3) {
       if (ct >= LEAN.laugh && ct - dt * applied < LEAN.laugh) {
         sfx('laugh', world(LEAN_SKULL), 1)
         Fight.clockSteal = 2.2
-        Fight.stolen += 30
-        Fight.clock = Math.max(5, Fight.clock - 30)
-        if (amDriver()) dClock = Math.max(5, dClock - 30)
+        Fight.stolen += 20
+        Fight.clock = Math.max(5, Fight.clock - 20)
+        if (amDriver()) dClock = Math.max(5, dClock - 20)
         voice('pay')
-        hint('HE STOLE HALF A MINUTE!', 3)
+        hint('HE STOLE 20 SECONDS!', 3)
         shake(0.5)
         sfx('tick', undefined, 1, 0.7)
       }
@@ -1324,8 +1342,9 @@ function runFlick(dt: number, p: Vector3, tgt: Vector3) {
 /** where his dragged forearm lies at drag fraction u (0..1): elbow and fingertips on the desk (pivot's metres) */
 function scytheArm(u: number): [Vector3, Vector3] {
   const m = dir < 0 ? 1 : -1 // scytheR is scytheL mirrored
-  const e = Vector3.create(m * (-7.6 + 7.6 * u), 0, -6.5 - 4.4 * u)
-  const f = Vector3.create(m * (-13.7 + 19.2 * u), 0, -8.7 - 4.4 * u)
+  // (the animator's second pass: elbow (-10.2, -5.5) to (3.9, -10.5), fist (-16.5, -6.8) to (9.7, -10.9) over the drag)
+  const e = Vector3.create(m * (-10.2 + 14.1 * u), 0, -5.5 - 5.0 * u)
+  const f = Vector3.create(m * (-16.5 + 26.2 * u), 0, -6.8 - 4.1 * u)
   return [world(e), world(f)]
 }
 let scytheHit = false
@@ -1511,13 +1530,23 @@ function runBreath(dt: number, p: Vector3) {
     yaw = yawTo
     // the blast's own direction: the pivot's turn plus his head's, 14.5 degrees each way in the clip
     blastYaw = yaw + 14.5 - 29 * k
+    {
+      // the flames along the desk follow the blast's own direction (his head turns inside the pivot's turn)
+      const a = 14.5 - 29 * k
+      const r = (a * Math.PI) / 180
+      const mid = (BLAST_FROM + LANE_FAR) / 2
+      const tr = Transform.getMutable(laneFireE)
+      tr.position = Vector3.create(-Math.sin(r) * mid, 0.4, -Math.cos(r) * mid)
+      tr.rotation = Quaternion.fromEulerDegrees(0, a, 0)
+    }
     const src = blastFrom(yaw)
     layShadows(src)
     {
       const r = (yaw * Math.PI) / 180
       const piv = pivotPos()
       const d = (BLAST_FROM + LANE_FAR) / 2
-      lay(heat, piv.x - Math.sin(r) * d, piv.z - Math.cos(r) * d, LANE_HALF * 3, LANE_FAR - BLAST_FROM, yaw, 0.11)
+      const rb = (blastYaw * Math.PI) / 180
+      lay(heat, piv.x - Math.sin(rb) * d, piv.z - Math.cos(rb) * d, LANE_HALF * 3, LANE_FAR - BLAST_FROM, blastYaw, 0.11)
     }
     // the blast: a thick tongue of fire along the desk; only cover stops it (a jump does not clear it)
     const l = inLane(p, blastYaw)
@@ -1993,7 +2022,7 @@ export function setupBossFight() {
     return e
   }
   skullBox = solidBox()
-  stepBoxes = [...SLUMP_FISTS, ...SLUMP_HANDS].map(() => solidBox())
+  stepBoxes = [...SLUMP_FISTS, ...SLUMP_HANDS, ...SLUMP_ARMS].map(() => solidBox())
   slumpGlow = quad(TEX('glow'), Color3.create(1, 0.42, 0.12), 1.8, 0.7)
   routeFx = [0, 1, 2, 3].map(() => quad(TEX('closer'), Color3.create(1, 0.9, 0.6), 4, 1))
   lane = warnLane()
@@ -2139,7 +2168,7 @@ function follow(dt: number, p: Vector3) {
       place(notice, world(Vector3.create(0, 9, -1)), 7)
       go('wait')
     }
-    if (onDesk(p) && Fight.hintLeft <= 0) hint('YOU QUIT TONIGHT. CLICK THE BOSS TO TELL HIM.', 4)
+    if (onDesk(p) && Fight.hintLeft <= 0) hint('CLICK THE BOSS AND SAY IT: I QUIT!', 4)
     seqSeen = s.seq
     return
   }

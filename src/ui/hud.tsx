@@ -356,7 +356,7 @@ function Screens() {
     let y = bigTitle(items, 't', TITLE, 'fire', 92 * S, L, T, A, hot, 0.04)
     y += 36 * S
     subLine(items, 's1', '11:55 PM. FIVE MINUTES TO MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
-    const prompt = F.hint && F.hintLeft > 0 ? F.hint : 'WALK UP TO HIS DESK. CLICK HIM TO QUIT.'
+    const prompt = F.hint && F.hintLeft > 0 ? F.hint : 'WALK UP TO HIS DESK. CLICK HIM AND SAY IT.'
     const lines = wrap(prompt, 21 * S, 520 * S, 0.02)
     const py = y + 62 * S
     const pa = A * Math.min(1, Math.max(0, (t - 1.2) / 0.6)) * (0.78 + 0.22 * Math.sin(V.t * 3))
@@ -383,7 +383,7 @@ function Screens() {
       subLine(items, 'w3', 'CLOCKED OUT ' + F.clockedOut, 'fire', 21 * S, L + 4 * S, y, a * lamp)
       const secs = Math.round(F.elapsed)
       const best = F.best > 0 && F.wins > 1 ? `  -  BEST ${mmss(F.best)}` : ''
-      subLine(items, 'w4', `IN ${mmss(secs)}  -  ${F.hits} BLOWS${best}`, 'fire', 15 * S, L + 4 * S, y + 40 * S, a * lamp * 0.85, 0.24)
+      subLine(items, 'w4', `IN ${mmss(secs)}  -  ${F.hits} STOMPS  -  HURT ${F.hurts} TIMES${best}`, 'fire', 15 * S, L + 4 * S, y + 40 * S, a * lamp * 0.85, 0.24)
     }
     if (F.state === 'won' && F.hintLeft > 0) {
       const p = a * (0.7 + 0.3 * Math.sin(V.t * 2.6))

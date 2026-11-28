@@ -30,7 +30,7 @@ const feet = (p: Vector3) => p.y - DESK.y
 const onDesk = (p: Vector3) => Math.abs(p.x - DESK.x) < EDGE_X + 0.5 && Math.abs(p.z - DESK.z) < EDGE_Z + 0.5 && p.y > DESK.y - 1
 
 // ───────────────────────── waves ─────────────────────────
-type Wave = { x: number; z: number; r: number; speed: number; delay: number; max: number; ring: Entity; dust: Entity[]; hit: boolean; live: boolean }
+type Wave = { x: number; z: number; r: number; speed: number; delay: number; max: number; ring: Entity; dust: Entity[]; hit: boolean; live: boolean; near: boolean }
 const waves: Wave[] = []
 const WAVE_BAND = 0.75 // half the band that hurts
 const WAVE_HIGH = 0.45 // feet higher than this over the desk clear it
@@ -47,13 +47,13 @@ export function spawnWave(x: number, z: number, speed: number, delay = 0): void 
       Billboard.create(d, { billboardMode: BillboardMode.BM_Y })
       dust.push(d)
     }
-    w = { x, z, r: 0, speed, delay, max: 0, ring, dust, hit: false, live: true }
+    w = { x, z, r: 0, speed, delay, max: 0, ring, dust, hit: false, live: true, near: false }
     waves.push(w)
   }
   // far enough to pass the desk's farthest corner
   const cx = Math.max(Math.abs(x - (DESK.x - EDGE_X)), Math.abs(x - (DESK.x + EDGE_X)))
   const cz = Math.max(Math.abs(z - (DESK.z - EDGE_Z)), Math.abs(z - (DESK.z + EDGE_Z)))
-  Object.assign(w, { x, z, r: 0.5, speed, delay, max: Math.hypot(cx, cz) + 1, hit: false, live: true })
+  Object.assign(w, { x, z, r: 0.5, speed, delay, max: Math.hypot(cx, cz) + 1, hit: false, live: true, near: false })
 }
 
 function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
@@ -89,6 +89,10 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
     }
     if (!p || w.hit || !onDesk(p)) continue
     const d = flat(p, w.x, w.z)
+    if (!w.near && d - w.r < 7 && d > w.r) {
+      w.near = true
+      console.log('[fight] wave near')
+    }
     if (d > before - WAVE_BAND && d < w.r + WAVE_BAND && feet(p) < WAVE_HIGH) {
       w.hit = true
       hurt(Vector3.create(w.x, DESK.y, w.z), 0.8, 'wave')
@@ -98,7 +102,7 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
 
 // ───────────────────────── rollers ─────────────────────────
 type Kind = 'pen' | 'cigar'
-type Roller = { kind: Kind; e: Entity; lane: Entity; z: number; x: number; y: number; dir: number; speed: number; delay: number; ang: number; hit: boolean; live: boolean }
+type Roller = { kind: Kind; e: Entity; lane: Entity; z: number; x: number; y: number; dir: number; speed: number; delay: number; ang: number; hit: boolean; live: boolean; near: boolean }
 const rollers: Roller[] = []
 const ROLL = { pen: { src: 'assets/models/roll-pen.glb', scale: 1.6, r: 0.33, len: 4.4 }, cigar: { src: 'assets/models/roll-cigar.glb', scale: 1.5, r: 0.36, len: 4.3 } }
 const WARN_T = 1.0 // seconds a lane shows before its roller comes
@@ -119,10 +123,10 @@ export function spawnRoller(kind: Kind, z: number, dir: number, speed: number, d
     const e = engine.addEntity()
     Transform.create(e, { position: Vector3.create(DESK.x, DESK.y - 40, DESK.z), scale: Vector3.Zero() })
     GltfContainer.create(e, { src: ROLL[kind].src })
-    r = { kind, e, lane: warnLane(), z, x: 0, y: 0, dir, speed, delay, ang: 0, hit: false, live: true }
+    r = { kind, e, lane: warnLane(), z, x: 0, y: 0, dir, speed, delay, ang: 0, hit: false, live: true, near: false }
     rollers.push(r)
   }
-  Object.assign(r, { z, dir, speed, delay: delay + WARN_T, x: DESK.x - dir * (EDGE_X + 2), y: DESK.y + ROLL[kind].r, ang: Math.random() * 360, hit: false, live: true })
+  Object.assign(r, { z, dir, speed, delay: delay + WARN_T, x: DESK.x - dir * (EDGE_X + 2), y: DESK.y + ROLL[kind].r, ang: Math.random() * 360, hit: false, live: true, near: false })
 }
 
 function runRollers(dt: number, p: Vector3 | null, hurt: Hurt): void {
@@ -161,6 +165,11 @@ function runRollers(dt: number, p: Vector3 | null, hurt: Hurt): void {
       continue
     }
     if (!p || r.hit || !onDesk(p)) continue
+    // (logged for the test bot: a roller in this player's lane about to reach them)
+    if (!r.near && Math.abs(p.z - r.z) < k.len / 2 + 0.3 && (p.x - r.x) * r.dir > 0 && (p.x - r.x) * r.dir < 14) {
+      r.near = true
+      console.log('[fight] roller near')
+    }
     if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && Math.abs(p.x - r.x) < k.r + 0.4 && p.y - r.y < k.r * 0.55) {
       r.hit = true
       hurt(Vector3.create(r.x - r.dir * 2, DESK.y, p.z), 0.8, 'roll')
@@ -375,6 +384,7 @@ function runEmbers(dt: number, p: Vector3 | null, hurt: Hurt): void {
           spawnBurn(m.x, m.z, EMBER_R * 0.85, 2.6, 'ember')
         } else {
           // it lies there, burning cold: the one to send back
+          console.log(`[fight] cold ember at ${m.x.toFixed(1)},${m.z.toFixed(1)}`)
           paintBall(m.ball, COLD, 1.1)
           if (!coldFire) {
             coldFire = engine.addEntity()

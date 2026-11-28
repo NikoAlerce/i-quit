@@ -2,7 +2,7 @@
 //
 // The fight plays his clips (src/bossFight.ts); these are the effects that go with two of them. Timings are in the
 // clips' own frames at 30 fps (tools/blender/build_boss.py writes them, see VILLAIN_CLIPS):
-//   breath  135 frames: the fire pours from his mouth from frame 46 to 104  ->  bossBreath(boss, true / false)
+//   breath  175 frames: the fire pours from his mouth from frame 46 to 104  ->  bossBreath(boss, true / false)
 //   cigar   190 frames: he takes the cigar at 39, draws 72-104, blows smoke 122-166, puts it back at 183
 //           ->  cigarInHand(true / false) at 39 / 183, bossSmoke(boss, true / false) at 122 / 166
 //   lean    120 frames: hands on the desk at 22, the skull thrust out at 34, laughing 38-92, upright at 120
@@ -23,11 +23,14 @@ export const VILLAIN_TIMING = {
 
 // where his mouth is during the breath and the blow, in the Boss model's own space (a man's metres; the entity is
 // scaled 20 times): Blender's (x, y, z) as (-x, z, -y). Written from art-src/villain-clips.json.
-const MOUTH_BREATH = Vector3.create(-0.041, 1.332, 0.477)
+// the animator's `breath` (175 frames): rears back to 38, lunges 38-46, fire 46-104 from the mouth at the pivot's
+// (0, 5.4, -14.9), its axis swept from (-0.25, -0.28, -0.93) to (0.25, -0.28, -0.93); winded 114-160. In the Boss
+// entity's own space (20 times smaller, turned 180 degrees, waist at 0.97): x = -x/20, y = y/20 + 0.97, z = -z/20
+const MOUTH_BREATH = Vector3.create(0, 1.24, 0.745)
 const MOUTH_BLOW = Vector3.create(-0.046, 1.566, 0.251)
 // how steeply the breath pours down (degrees below his front): at 45 the stream, from 7.2 m above the desk, meets it
 // about 15-17 m in front of the fight's pivot, where src/bossFight.ts lays the burning lane
-const BREATH_PITCH = 45
+const BREATH_PITCH = 22 // a little steeper than the head's 16 degrees, so the blast pours onto the desk
 
 const made = new Map<string, Entity>()
 
@@ -104,27 +107,17 @@ export function bossBreath(boss: Entity, on: boolean): void {
   for (const e of layers) emitterOn(e, on)
 }
 
-// where his mouth is through the breath clip (seconds at speed 1; model space as above): his jaw bone sampled in
-// Blender, the x turned to how it shows in the scene. His head sways about a metre each way while he breathes.
-const MOUTH_TRACK: number[][] = [
-  [1.375, -0.011, 1.506, 0.259], [1.5, -0.005, 1.363, 0.424], [1.75, -0.003, 1.355, 0.43], [1.875, -0.01, 1.356, 0.428],
-  [2.0, -0.033, 1.357, 0.422], [2.125, -0.049, 1.357, 0.418], [2.25, -0.055, 1.356, 0.418], [2.375, -0.054, 1.355, 0.418],
-  [2.5, -0.041, 1.357, 0.421], [2.625, -0.02, 1.357, 0.425], [2.75, 0.001, 1.356, 0.43], [2.875, 0.023, 1.355, 0.432],
-  [3.0, 0.044, 1.356, 0.431], [3.125, 0.053, 1.357, 0.428], [3.25, 0.052, 1.357, 0.429], [3.375, 0.044, 1.355, 0.431],
-  [3.5, -0.008, 1.358, 0.429]
-]
-/** Keep the breath's emitters at his mouth for the breath clip's time `t` (seconds at speed 1). */
+/** Keep the breath's emitters at his mouth for the breath clip's time `t` (seconds at speed 1): the head sweeps the
+ *  blast from the players' left to their right, 14.5 degrees each way, through the fire (frames 46-104). */
 export function breathAt(t: number): void {
-  const k = MOUTH_TRACK
-  let i = 0
-  while (i < k.length - 2 && k[i + 1][0] < t) i++
-  const a = k[i]
-  const b = k[i + 1]
-  const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])))
-  const at = Vector3.create(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f)
+  const k = Math.max(0, Math.min(1, (t - 46 / 30) / (58 / 30)))
+  const rot = Quaternion.fromEulerDegrees(BREATH_PITCH, 14.5 - 29 * k, 0)
   for (const key of ['breath', 'breathBody', 'breathSmoke', 'breathSparks']) {
     const e = made.get(key)
-    if (e) Transform.getMutable(e).position = at
+    if (!e) continue
+    const tr = Transform.getMutable(e)
+    tr.position = MOUTH_BREATH
+    tr.rotation = rot
   }
 }
 

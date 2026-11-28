@@ -8,7 +8,7 @@ import { Fight } from '../bossFight'
 import { clean } from './kit'
 
 /** the name on the title card (the game has no name yet): change it here and only here */
-export const TITLE = 'THE BOSS'
+export const TITLE = 'I QUIT!'
 /** the Boss's name over his life */
 export const BOSS_NAME = 'THE BOSS'
 
