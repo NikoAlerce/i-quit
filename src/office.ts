@@ -1,0 +1,307 @@
+// The Boss's office, at night, lit by one desk lamp: the giant desk the player stands on, the Boss behind it from the
+// waist up (assets/models/boss.glb, built by tools/blender/build_boss.py), and darkness everywhere the lamp does not reach.
+//
+// The set is modelled and LIT in Blender (tools/blender/build_set.py): the lamp's pool, the fire's glow on the desk and
+// every shadow are baked into the pictures, worn as emissive on a black base, because the Explorer here (desktop, Low
+// preset) draws no scene light at all: a LightSource and the Sun component change nothing, only emissive pictures and
+// the sky's ambient colours show (tested 27 Nov 2026). So the sky is made black and its ambient becomes the lamp's warm
+// bounce from below on the player's avatar. What moves is made here: the fire of his eyes (a painted flame played as
+// a flipbook), embers, the cigar's smoke, dust in the lamp's light. The LightSources are only an accent for clients
+// that draw them (Medium and up): the lamp on the avatar and his fire.
+import {
+  Animator, ColorGradient, engine, Entity, EnvironmentFog, GltfContainer, GltfNodeModifiers, LightSource, Material,
+  MaterialTransparencyMode, MeshCollider, MeshRenderer, ParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_SimulationSpace,
+  Skybox, SkyboxTime, Sun, TextureWrapMode, Transform, Tween, VisibilityComponent
+} from '@dcl/sdk/ecs'
+import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
+import { emitter, emitterOn, light, lightSet, setupBudget } from './budget'
+import { setupDevice } from './device'
+
+/** the middle of the desk's top */
+export const DESK = Vector3.create(40, 20, -56)
+const DESK_W = 50
+const DESK_D = 20
+const BOSS_SIZE = 20
+const BOSS_WAIST = 0.97 // where the desk's top cuts him, in his own metres
+export const BOSS_CLIPS = ['idle', 'typing', 'slam', 'sweep', 'chop', 'eyes', 'hit', 'death', 'taunt', 'roar'] as const
+/** his three villain moves, keyed by hand (tools/blender/build_boss.py; timings in src/bossFx.ts) */
+export const VILLAIN_CLIPS = ['lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR'] as const
+const LOOPS: Record<string, boolean> = { idle: true, typing: true }
+
+/** A point given in the set's own metres (tools/blender/stage.py: x across, y toward the Boss, z up from the desk top). */
+export function officePoint(x: number, y: number, z: number): Vector3 {
+  return Vector3.create(DESK.x + x, DESK.y + z, DESK.z + y)
+}
+
+/** the same numbers as tools/blender/stage.py */
+const LAMP_BULB = officePoint(-10.80, 2.17, 7.34)
+const LAMP_AIM = officePoint(-2, 6.5, 0)
+const CIGAR_TIP = officePoint(-8.5, 6.0, 0.95)
+
+const constant = (r: number, g: number, b: number): ColorGradient => ({ keys: [{ time: 0, color: Color4.create(r, g, b, 1) }] })
+
+/** the flipbook of the eyes' fire: assets/textures/fire-sheet.png, 8 x 8 frames, painted by tools/make_fire.py */
+const FIRE_SHEET = 'assets/textures/fire-sheet.png'
+/** the eye-fire's four sizes (same flipbook, same root): an iris, small, two thirds, the full blaze (his rage) */
+const FIRE_SHEETS = ['fire-sheet-1', 'fire-sheet-2', 'fire-sheet-3', 'fire-sheet'].map((n) => `assets/textures/${n}.png`)
+const FIRE_FPS = 22
+
+/** The two scene lights (the lamp as a shadowed spot, the fire) only show on clients that draw scene lights (Medium
+ *  and up); this Explorer, on Low, draws none, so they are untested and could wash out the baked look. Off until seen. */
+const REAL_LIGHTS = false
+
+export function setupOffice() {
+  // the office only needs these two for its emitters and lights (the full game sets them up too: call them once)
+  setupDevice()
+  setupBudget()
+
+  // ── the dark: no sky, no sun, no fog colour; the ambient is the lamp's warm bounce, from below ──
+  SkyboxTime.createOrReplace(engine.RootEntity, { fixedTime: 0 })
+  Skybox.createOrReplace(engine.RootEntity, {
+    skyColors: { zenith: constant(0, 0, 0), horizon: constant(0.035, 0.03, 0.03), nadir: constant(0.42, 0.22, 0.1) },
+    clouds: { opacity: 0 },
+    stars: { brightness: 0 }
+  })
+  Sun.createOrReplace(engine.RootEntity, { intensity: 0, visible: false })
+  EnvironmentFog.createOrReplace(engine.RootEntity, { color: constant(0, 0, 0), density: 0.004 })
+
+  // ── the set: Blender's (x, y, z) lands on DESK + (x, z, y) ──
+  for (const part of ['set-desk', 'set-lamp', 'set-props', 'set-far', 'set-cigar']) {
+    const e = engine.addEntity()
+    Transform.create(e, { position: Vector3.clone(DESK), rotation: Quaternion.fromEulerDegrees(0, 180, 0) })
+    GltfContainer.create(e, { src: `assets/models/${part}.glb` })
+    if (part === 'set-cigar') deskCigar = e
+    setParts[part] = e
+  }
+  // ── far behind him, across the dark: a window, the city out of focus beyond it, rain running down the glass ──
+  const city = engine.addEntity()
+  Transform.create(city, { position: officePoint(0, 105, 18), scale: Vector3.create(360, 110, 1) })
+  MeshRenderer.setPlane(city)
+  const cityTex = Material.Texture.Common({ src: 'assets/textures/night-city.jpg' })
+  Material.setPbrMaterial(city, {
+    texture: cityTex, emissiveTexture: cityTex, albedoColor: Color4.create(0, 0, 0, 1),
+    emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 0.55, castShadows: false
+  })
+  const rain = engine.addEntity()
+  Transform.create(rain, { position: officePoint(0, 103, 18), scale: Vector3.create(360, 110, 1) })
+  MeshRenderer.setPlane(rain, [0, 0, 0, 4, 16, 4, 16, 0, 0, 0, 0, 4, 16, 4, 16, 0])
+  const rainTex = Material.Texture.Common({ src: 'assets/textures/night-rain.png', wrapMode: TextureWrapMode.TWM_REPEAT })
+  Material.setPbrMaterial(rain, {
+    texture: rainTex, emissiveTexture: rainTex, alphaTexture: rainTex, albedoColor: Color4.create(0, 0, 0, 1),
+    emissiveColor: Color3.create(0.3, 0.38, 0.5), emissiveIntensity: 0.12,
+    transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false
+  })
+  Tween.setTextureMoveContinuous(rain, Vector2.create(0, 1), 0.05)
+
+  // the desk's top, flat and walkable (the model's moulded edge is only to look at)
+  solid(0, 0, -0.6, DESK_W, DESK_D, 1.2)
+  // what stands on it, so the player walks round it (or onto it): lamp foot and stem, telephone, ashtray, mug, nameplate
+  solid(-13, 1, 0.45, 4.4, 4.4, 0.9)
+  solid(-13, 1, 3, 0.9, 0.9, 6)
+  solid(19, 1.5, 1.2, 5.2, 5.2, 2.4)
+  solid(-8.5, 6, 0.35, 3.7, 3.7, 0.7)
+  solid(12.5, 6.8, 1, 2.4, 2.4, 2)
+  solid(4, 7.8, 0.6, 5.6, 1.2, 1.2)
+
+  // ── the Boss (the fight takes him from here: it finds him by his model and drives his clips) ──
+  const boss = engine.addEntity()
+  Transform.create(boss, {
+    position: Vector3.create(DESK.x, DESK.y - BOSS_WAIST * BOSS_SIZE, DESK.z + 13),
+    scale: Vector3.create(BOSS_SIZE, BOSS_SIZE, BOSS_SIZE),
+    rotation: Quaternion.fromEulerDegrees(0, 180, 0)
+  })
+  GltfContainer.create(boss, { src: 'assets/models/boss.glb' })
+  Animator.create(boss, {
+    states: [...BOSS_CLIPS, ...VILLAIN_CLIPS].map((clip) => ({ clip, playing: clip === 'idle', loop: !!LOOPS[clip], weight: 1, speed: 1 }))
+  })
+
+  // ── the fire in his eyes: each eye's two cards flip through the painted flame (the eyes out of step) ──
+  const fireFrame = (f: number) => {
+    const c = f % 8
+    const r = Math.floor(f / 8) % 8
+    const out = eyeShown < 0
+    const tex = Material.Texture.Common({ src: FIRE_SHEETS[Math.max(0, eyeShown)] ?? FIRE_SHEET, offset: Vector2.create(c / 8, 1 - (r + 1) / 8), tiling: Vector2.create(1 / 8, 1 / 8) })
+    return {
+      material: { material: {
+        $case: 'pbr' as const,
+        pbr: {
+          texture: tex, emissiveTexture: tex, alphaTexture: tex,
+          albedoColor: Color4.create(0, 0, 0, out ? 0 : 1), emissiveColor: eyeFire, emissiveIntensity: out ? 0 : 0.95,
+          transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false
+        }
+      } }
+    }
+  }
+  // embers flying off the fire, and its light (on clients that draw lights); both ride on the Boss
+  const embers = engine.addEntity()
+  fireEmbers = embers
+  Transform.create(embers, { parent: boss, position: Vector3.create(0, 1.76, 0.1) })
+  emitter(embers, {
+    active: true, loop: true, prewarm: true, rate: 1.5, maxParticles: 120, lifetime: 2.6, gravity: -0.6,
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
+    shape: ParticleSystem.Shape.Sphere({ radius: 1.2 }),
+    additionalForce: Vector3.create(0, 1.2, -0.4),
+    initialVelocitySpeed: { start: 0.6, end: 2.6 },
+    limitVelocity: { speed: 5, dampen: 0.3 },
+    initialSize: { start: 0.06, end: 0.22 }, sizeOverTime: { start: 1, end: 0.1 },
+    initialColor: { start: Color4.create(1, 0.82, 0.45, 1), end: Color4.create(1, 0.45, 0.1, 1) },
+    colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(1, 0.25, 0.05, 0) },
+    texture: { src: 'assets/textures/fx-spark.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ADD, billboard: true
+  })
+  // a faint dark smoke rising off the fire, above his head
+  const fireSmoke = engine.addEntity()
+  fireSmokeE = fireSmoke
+  Transform.create(fireSmoke, { parent: boss, position: Vector3.create(0, 1.9, 0.08) })
+  emitter(fireSmoke, {
+    active: true, loop: true, prewarm: true, rate: 0.2, maxParticles: 30, lifetime: 6, gravity: 0,
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
+    shape: ParticleSystem.Shape.Sphere({ radius: 0.4 }),
+    additionalForce: Vector3.create(0, 1.2, 0),
+    initialVelocitySpeed: { start: 0.5, end: 1.5 },
+    initialSize: { start: 2, end: 3.5 }, sizeOverTime: { start: 0.7, end: 3 },
+    initialRotation: Quaternion.fromEulerDegrees(0, 0, 0),
+    rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 20),
+    initialColor: { start: Color4.create(0.12, 0.09, 0.08, 0.35), end: Color4.create(0.08, 0.07, 0.07, 0.25) },
+    colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(1, 1, 1, 0) },
+    texture: { src: 'assets/textures/fx-smoke.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ALPHA, billboard: true
+  })
+  const fire = engine.addEntity()
+  Transform.create(fire, { parent: boss, position: Vector3.create(0, 1.74, 0.25) })
+  if (REAL_LIGHTS) light(fire, { type: LightSource.Type.Point({}), active: true, color: Color3.create(1, 0.42, 0.1), intensity: 60000, range: 40, shadow: false })
+
+  // ── the lamp, for clients that draw lights: a spot from the bulb onto its pool, with shadows (the avatar's) ──
+  const lamp = engine.addEntity()
+  Transform.create(lamp, { position: LAMP_BULB, rotation: Quaternion.fromLookAt(LAMP_BULB, LAMP_AIM) })
+  if (REAL_LIGHTS) light(lamp, { type: LightSource.Type.Spot({ innerAngle: 50, outerAngle: 110 }), active: true, color: Color3.create(1, 0.68, 0.4), intensity: 90000, range: 45, shadow: true })
+
+  // ── the cigar's smoke, rising slow through the lamp's light ──
+  const smoke = engine.addEntity()
+  cigarSmoke = smoke
+  Transform.create(smoke, { position: CIGAR_TIP })
+  emitter(smoke, {
+    active: true, loop: true, prewarm: true, rate: 2.2, maxParticles: 40, lifetime: 13, gravity: 0,
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
+    shape: ParticleSystem.Shape.Point({}),
+    additionalForce: Vector3.create(0.05, 0.16, 0.03),
+    initialVelocitySpeed: { start: 0.15, end: 0.4 },
+    limitVelocity: { speed: 1.4, dampen: 0.2 },
+    initialSize: { start: 0.5, end: 0.9 }, sizeOverTime: { start: 0.6, end: 6 },
+    initialRotation: Quaternion.fromEulerDegrees(0, 0, 0),
+    rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 25),
+    initialColor: { start: Color4.create(0.85, 0.66, 0.48, 0.32), end: Color4.create(0.7, 0.58, 0.48, 0.24) },
+    colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(0.35, 0.36, 0.42, 0) },
+    texture: { src: 'assets/textures/fx-smoke.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ALPHA, billboard: true
+  })
+  // ── dust turning in the lamp's beam ──
+  const dust = engine.addEntity()
+  Transform.create(dust, { position: officePoint(-7, 1, 4) })
+  emitter(dust, {
+    active: true, loop: true, prewarm: true, rate: 10, maxParticles: 110, lifetime: 11, gravity: 0,
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
+    shape: ParticleSystem.Shape.Box({ size: Vector3.create(18, 7, 14) }),
+    additionalForce: Vector3.create(0.03, 0.01, 0.02),
+    initialVelocitySpeed: { start: 0.02, end: 0.1 },
+    initialSize: { start: 0.05, end: 0.12 },
+    initialColor: { start: Color4.create(1, 0.85, 0.6, 0.55), end: Color4.create(1, 0.75, 0.5, 0.35) },
+    colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(1, 1, 1, 0) },
+    texture: { src: 'assets/textures/fx-glow.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ADD, billboard: true
+  })
+
+  // ── the clock: the fire's frames, the fire's light breathing ──
+  let t = 0
+  let frame = -1
+  let breath = 0
+  engine.addSystem((dt) => {
+    t += dt
+    const f = Math.floor(t * FIRE_FPS) % 64
+    // a change of size flares: a moment of the next size up first
+    if (flareLeft > 0) {
+      flareLeft -= dt
+      const want = flareLeft > 0 ? Math.min(3, eyeLevel + 1) : eyeLevel
+      if (want !== eyeShown) {
+        eyeShown = want
+        eyeDirty = true
+      }
+    }
+    if (f !== frame || eyeDirty) {
+      eyeDirty = false
+      frame = f
+      GltfNodeModifiers.createOrReplace(boss, {
+        modifiers: [
+          { path: 'Boss/flameP', ...fireFrame(f) },
+          { path: 'Boss/flamePB', ...fireFrame((f + 37) % 64) },
+          { path: 'Boss/flameN', ...fireFrame((f + 23) % 64) },
+          { path: 'Boss/flameNB', ...fireFrame((f + 51) % 64) }
+        ]
+      })
+    }
+    breath -= dt
+    if (breath <= 0) {
+      breath = 0.12
+      if (REAL_LIGHTS) lightSet(fire, { intensity: 50000 + 20000 * Math.sin(t * 9) * Math.sin(t * 3.7) })
+    }
+  })
+}
+
+let deskCigar: Entity | null = null
+/** the set's models by name (set-desk, set-lamp, set-props, ...): src/arena.ts dims them when the lamp goes out */
+export const setParts: Record<string, Entity> = {}
+/** the colour of the fire in his eyes (src/arena.ts: white-blue in the last phase) */
+let eyeFire = Color3.create(1, 0.82, 0.62)
+let eyeDirty = false
+export function setEyeColor(c: Color3): void {
+  eyeFire = c
+  eyeDirty = true
+}
+let eyeLevel = 0
+let eyeShown = 0
+let flareLeft = 0
+let fireEmbers: Entity | null = null
+let fireSmokeE: Entity | null = null
+/** how much fire rises off his head at each size (embers a second, smoke a second) */
+const FIRE_RATES = [
+  [1.5, 0.2],
+  [7, 1],
+  [14, 2],
+  [22, 3]
+]
+/** The fire in his eyes: -1 out, 0 an iris (calm), 1 small, 2 two thirds, 3 the full blaze. A change flares. */
+export function setEyeFire(level: number): void {
+  level = Math.max(-1, Math.min(3, Math.round(level)))
+  if (level === eyeLevel) return
+  const up = level > eyeLevel
+  eyeLevel = level
+  if (up && level >= 0) flareLeft = 0.12
+  else {
+    eyeShown = level
+    flareLeft = 0
+  }
+  if (!up) eyeShown = level
+  eyeDirty = true
+  const r = FIRE_RATES[Math.max(0, level)]
+  if (fireEmbers) {
+    emitterOn(fireEmbers, level >= 0)
+    const ps = ParticleSystem.getMutableOrNull(fireEmbers)
+    if (ps) ps.rate = r[0]
+  }
+  if (fireSmokeE) {
+    emitterOn(fireSmokeE, level >= 0)
+    const ps = ParticleSystem.getMutableOrNull(fireSmokeE)
+    if (ps) ps.rate = r[1]
+  }
+}
+export const eyeFireLevel = () => eyeLevel
+let cigarSmoke: Entity | null = null
+
+/** Show or hide the cigar resting in the ashtray, and its smoke (hidden while the Boss holds his: src/bossFx.ts). */
+export function setDeskCigar(visible: boolean): void {
+  if (deskCigar) VisibilityComponent.createOrReplace(deskCigar, { visible })
+  if (cigarSmoke) emitterOn(cigarSmoke, visible)
+}
+
+/** an invisible solid box on the desk, in the set's metres (centre x, y, z; size w across, d deep, h tall) */
+function solid(x: number, y: number, z: number, w: number, d: number, h: number) {
+  const e = engine.addEntity()
+  Transform.create(e, { position: officePoint(x, y, z), scale: Vector3.create(w, h, d) })
+  MeshCollider.setBox(e)
+}

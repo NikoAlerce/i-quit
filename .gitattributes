@@ -1,0 +1,3 @@
+# The preview server (@dcl/sdk-commands start) splits .dclignore on LF without dropping the CR: with CRLF no rule
+# worked and it watched tools, art-src and .git (found in Oniria Racing, 18 Nov 2026).
+.dclignore text eol=lf

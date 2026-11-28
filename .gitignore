@@ -1,0 +1,22 @@
+package-lock.json
+*.js
+node_modules
+bin/
+.DS_Store
+**/.DS_Store
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+art-src/
+
+# agent tooling installed per machine (skills are reinstalled with: npx skills add decentraland/sdk-skills --all)
+agent/
+.agents/
+.claude/
+.cursor/
+.vscode/
+cursor.config
+cursorignore
+
+tools/blender/__pycache__/
+design/clip/
