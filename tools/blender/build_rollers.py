@@ -3,7 +3,9 @@ cut out of the set's own baked models so they look exactly like the ones lying o
 
   blender --background --python tools/blender/build_rollers.py
     reads  assets/models/set-props.glb (the fountain pen is cut out of it) and assets/models/set-cigar.glb
-    writes assets/models/roll-pen.glb, assets/models/roll-cigar.glb
+    writes assets/models/roll-pen.glb, assets/models/roll-cigar.glb, assets/models/roll-mug.glb (the mug, its
+           height along X, the scene lays it on its side) and assets/models/set-props-nomug.glb (the props as they are
+           once he has swatted the mug off its place), set-props-nopen.glb and set-props-bare.glb (the pen gone, both gone)
 
 Each piece is moved so that its long axis is the model's X axis through the origin (glTF: X), so the scene rolls it by
 turning it about X. Its baked picture (light included) comes along unchanged: no new bake, no new texture work.
@@ -103,3 +105,33 @@ cig = load('set-cigar.glb')
 cig.name = 'cigar'
 to_axis(cig)
 export(cig, 'roll-cigar.glb')
+
+# ── the mug, out of the props; and the props without it ──
+MUG_AT = (12.5, 6.8)
+
+
+def in_mug(p):
+    return math.hypot(p.x - MUG_AT[0], p.y - MUG_AT[1]) < 1.65 and p.z < 2.1
+
+
+clear()
+props = load('set-props.glb')
+keep_only(props, lambda p: not in_mug(p))
+export(props, 'set-props-nomug.glb')
+
+clear()
+mug = load('set-props.glb')
+keep_only(mug, in_mug)
+mug.name = 'mug'
+# its own axis (up, through the middle of the cup, not the handle) along X, through the origin
+bpy.context.view_layer.objects.active = mug
+mug.data.transform(Matrix.Translation(Vector((-MUG_AT[0], -MUG_AT[1], -0.975))))
+mug.data.transform(Matrix.Rotation(math.radians(90), 4, 'Y'))
+export(mug, 'roll-mug.glb')
+
+# ── the props without the pen, and without both (he swats them off their places in the fight) ──
+for name, test in (('set-props-nopen.glb', lambda p: not in_pen(p)), ('set-props-bare.glb', lambda p: not in_pen(p) and not in_mug(p))):
+    clear()
+    props = load('set-props.glb')
+    keep_only(props, test)
+    export(props, name)

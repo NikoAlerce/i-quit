@@ -808,7 +808,7 @@ steel = mat('Steel', color=(0.35, 0.35, 0.37), rough=0.35, metal=1.0)
 dial_glow = mat('DialGlow', color=(0.1, 0.05, 0.0), rough=0.5, emit=(1.0, 0.42, 0.08), strength=0.35)
 FLOOR = -20.0
 EX, EY = 78.0, 46.0
-doors = [box('door', (9.6, 0.6, 42.0), (EX + s * 4.9, EY, FLOOR + 21.0), steel, bevel=0.05, segs=1) for s in (-1, 1)]
+# (its doors and its lit cab are tools/blender/build_elevator.py's: the scene opens them at the end)
 frame_ = frame_moulding('elevframe', 20.4, 43.0, [(0.0, 0.0), (0.6, 0.3), (1.2, 0.5), (1.6, 0.5)], brass('FrameBrass', dark=0.2))
 frame_.rotation_euler = (math.radians(90), 0, 0)
 frame_.location = (EX, EY - 0.3, FLOOR + 21.5)
@@ -819,7 +819,7 @@ dial_face.rotation_euler = (math.radians(90), 0, 0)
 dial_face.location = (EX, EY - 0.8, FLOOR + 48.0)
 select([dial_face])
 bpy.ops.object.transform_apply(location=True, rotation=True)
-made['far']['far'] = [*doors, frame_, dial_face]
+made['far']['far'] = [frame_, dial_face]
 
 
 # ───────────────────────── light ─────────────────────────

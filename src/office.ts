@@ -25,7 +25,7 @@ const BOSS_SIZE = 20
 const BOSS_WAIST = 0.97 // where the desk's top cuts him, in his own metres
 export const BOSS_CLIPS = ['idle', 'typing', 'slam', 'sweep', 'chop', 'eyes', 'hit', 'death', 'taunt', 'roar'] as const
 /** his three villain moves, keyed by hand (tools/blender/build_boss.py; timings in src/bossFx.ts) */
-export const VILLAIN_CLIPS = ['lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR'] as const
+export const VILLAIN_CLIPS = ['lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR', 'deathSlump', 'flick', 'swatMug', 'swatPen'] as const
 const LOOPS: Record<string, boolean> = { idle: true, typing: true }
 
 /** A point given in the set's own metres (tools/blender/stage.py: x across, y toward the Boss, z up from the desk top). */
@@ -44,7 +44,14 @@ const constant = (r: number, g: number, b: number): ColorGradient => ({ keys: [{
 const FIRE_SHEET = 'assets/textures/fire-sheet.png'
 /** the eye-fire's four sizes (same flipbook, same root): an iris, small, two thirds, the full blaze (his rage) */
 const FIRE_SHEETS = ['fire-sheet-1', 'fire-sheet-2', 'fire-sheet-3', 'fire-sheet'].map((n) => `assets/textures/${n}.png`)
+/** which of them the model's cards show at each level of his rage: they stay down in the sockets (an iris, then a
+ *  flame filling the orbit); what rises over the brow is drawn in front of the bone by src/eyeFx.ts */
+const CARD_SHEET = [0, 1, 1, 1]
 const FIRE_FPS = 22
+/** how often the cards are re-dressed with the next frame: a GltfNodeModifiers write takes the Explorer a few frames to
+ *  apply (its texture is reloaded), and written faster than about 10 times a second the cards never show anything but
+ *  the model's own first frame (measured 28 Nov 2026: 22 a second showed the GLB's full blaze, frozen) */
+const CARD_RATE = 7
 
 /** The two scene lights (the lamp as a shadowed spot, the fire) only show on clients that draw scene lights (Medium
  *  and up); this Explorer, on Low, draws none, so they are untested and could wash out the baked look. Off until seen. */
@@ -120,7 +127,7 @@ export function setupOffice() {
     const c = f % 8
     const r = Math.floor(f / 8) % 8
     const out = eyeShown < 0
-    const tex = Material.Texture.Common({ src: FIRE_SHEETS[Math.max(0, eyeShown)] ?? FIRE_SHEET, offset: Vector2.create(c / 8, 1 - (r + 1) / 8), tiling: Vector2.create(1 / 8, 1 / 8) })
+    const tex = Material.Texture.Common({ src: FIRE_SHEETS[CARD_SHEET[Math.max(0, eyeShown)]] ?? FIRE_SHEET, offset: Vector2.create(c / 8, 1 - (r + 1) / 8), tiling: Vector2.create(1 / 8, 1 / 8) })
     return {
       material: { material: {
         $case: 'pbr' as const,
@@ -143,10 +150,10 @@ export function setupOffice() {
     additionalForce: Vector3.create(0, 1.2, -0.4),
     initialVelocitySpeed: { start: 0.6, end: 2.6 },
     limitVelocity: { speed: 5, dampen: 0.3 },
-    initialSize: { start: 0.06, end: 0.22 }, sizeOverTime: { start: 1, end: 0.1 },
+    initialSize: { start: 0.16, end: 0.57 }, sizeOverTime: { start: 1, end: 0.1 },
     initialColor: { start: Color4.create(1, 0.82, 0.45, 1), end: Color4.create(1, 0.45, 0.1, 1) },
     colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(1, 0.25, 0.05, 0) },
-    texture: { src: 'assets/textures/fx-spark.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ADD, billboard: true
+    texture: { src: 'assets/textures/fx-streak.png' }, blendMode: PBParticleSystem_BlendMode.PSB_ADD, billboard: false, faceTravelDirection: true
   })
   // a faint dark smoke rising off the fire, above his head
   const fireSmoke = engine.addEntity()
@@ -196,7 +203,7 @@ export function setupOffice() {
   const dust = engine.addEntity()
   Transform.create(dust, { position: officePoint(-7, 1, 4) })
   emitter(dust, {
-    active: true, loop: true, prewarm: true, rate: 10, maxParticles: 110, lifetime: 11, gravity: 0,
+    active: true, loop: true, prewarm: true, rate: 6, maxParticles: 70, lifetime: 11, gravity: 0,
     simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
     shape: ParticleSystem.Shape.Box({ size: Vector3.create(18, 7, 14) }),
     additionalForce: Vector3.create(0.03, 0.01, 0.02),
@@ -211,8 +218,11 @@ export function setupOffice() {
   let t = 0
   let frame = -1
   let breath = 0
+  let cardT = 0
+  let cardsHidden = false
   engine.addSystem((dt) => {
     t += dt
+    cardT += dt
     const f = Math.floor(t * FIRE_FPS) % 64
     // a change of size flares: a moment of the next size up first
     if (flareLeft > 0) {
@@ -223,18 +233,19 @@ export function setupOffice() {
         eyeDirty = true
       }
     }
-    if (f !== frame || eyeDirty) {
-      eyeDirty = false
-      frame = f
+    // the model's own eye glow and flame cards are hidden: they showed as a flat yellow disc and as cards cutting
+    // through the bone; the fire is drawn inside the sockets by src/eyeFx.ts
+    if (!cardsHidden) {
+      cardsHidden = true
+      const hidden = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(0, 0, 0, 0), emissiveIntensity: 0, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } } }
       GltfNodeModifiers.createOrReplace(boss, {
-        modifiers: [
-          { path: 'Boss/flameP', ...fireFrame(f) },
-          { path: 'Boss/flamePB', ...fireFrame((f + 37) % 64) },
-          { path: 'Boss/flameN', ...fireFrame((f + 23) % 64) },
-          { path: 'Boss/flameNB', ...fireFrame((f + 51) % 64) }
-        ]
+        modifiers: ['eyes', 'flameP', 'flamePB', 'flameN', 'flameNB'].map((n) => ({ path: `Boss/${n}`, castShadows: false, ...hidden }))
       })
     }
+    void f
+    void frame
+    void cardT
+    void fireFrame
     breath -= dt
     if (breath <= 0) {
       breath = 0.12
@@ -253,6 +264,10 @@ export function setEyeColor(c: Color3): void {
   eyeFire = c
   eyeDirty = true
 }
+/** the colour of his fire now (src/eyeFx.ts tints the flames round his brow with it) */
+export const eyeColor = () => eyeFire
+/** a step up of his fire is flaring right now (src/eyeFx.ts: a gout of fire) */
+export const eyeFlaring = () => flareLeft > 0
 let eyeLevel = 0
 let eyeShown = 0
 let flareLeft = 0
@@ -265,13 +280,13 @@ const FIRE_RATES = [
   [14, 2],
   [22, 3]
 ]
-/** The fire in his eyes: -1 out, 0 an iris (calm), 1 small, 2 two thirds, 3 the full blaze. A change flares. */
+/** The fire in his eyes: -1 out, 0 an iris (calm), 1 small, 2 two thirds, 3 the full blaze. A step up flares. */
 export function setEyeFire(level: number): void {
   level = Math.max(-1, Math.min(3, Math.round(level)))
   if (level === eyeLevel) return
   const up = level > eyeLevel
   eyeLevel = level
-  if (up && level >= 0) flareLeft = 0.12
+  if (up && level >= 0) flareLeft = 0.5
   else {
     eyeShown = level
     flareLeft = 0
@@ -291,6 +306,11 @@ export function setEyeFire(level: number): void {
   }
 }
 export const eyeFireLevel = () => eyeLevel
+/** his fire flares up for `secs` (the tell of his eyes' beams) */
+export function flareEyes(secs: number): void {
+  if (eyeLevel < 0) return
+  flareLeft = Math.max(flareLeft, secs)
+}
 let cigarSmoke: Entity | null = null
 
 /** Show or hide the cigar resting in the ashtray, and its smoke (hidden while the Boss holds his: src/bossFx.ts). */

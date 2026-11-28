@@ -356,7 +356,7 @@ function Screens() {
     let y = bigTitle(items, 't', TITLE, 'fire', 92 * S, L, T, A, hot, 0.04)
     y += 36 * S
     subLine(items, 's1', '11:55 PM. FIVE MINUTES TO MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
-    const prompt = F.hint && F.hintLeft > 0 ? F.hint : 'WALK UP TO HIS DESK. CLICK HIM AND SAY IT.'
+    const prompt = F.hint && F.hintLeft > 0 ? F.hint : 'CLICK HIM: I QUIT!'
     const lines = wrap(prompt, 21 * S, 520 * S, 0.02)
     const py = y + 62 * S
     const pa = A * Math.min(1, Math.max(0, (t - 1.2) / 0.6)) * (0.78 + 0.22 * Math.sin(V.t * 3))
@@ -372,7 +372,7 @@ function Screens() {
     const lamp = Math.min(1, Math.max(0, (t - 0.2) / 1.2))
     // forged hot, then it cools into the lamp's light
     const cap = 92 * S
-    const lines = wrap('YOU QUIT.', cap, TITLE_W * S, 0.02)
+    const lines = wrap(TITLE, cap, TITLE_W * S, 0.02)
     lines.forEach((l, i) => backing(items, 'ws' + i, L, T + i * 118 * S, measure(l, cap, 0.02), cap, a))
     lines.forEach((l, i) => {
       items.push(<Type key={'wa' + i} text={l} finish="hot" cap={cap} x={L} y={T + i * 118 * S} track={0.02} opacity={a * (1 - lamp)} />)
@@ -383,7 +383,8 @@ function Screens() {
       subLine(items, 'w3', 'CLOCKED OUT ' + F.clockedOut, 'fire', 21 * S, L + 4 * S, y, a * lamp)
       const secs = Math.round(F.elapsed)
       const best = F.best > 0 && F.wins > 1 ? `  -  BEST ${mmss(F.best)}` : ''
-      subLine(items, 'w4', `IN ${mmss(secs)}  -  ${F.hits} STOMPS  -  HURT ${F.hurts} TIMES${best}`, 'fire', 15 * S, L + 4 * S, y + 40 * S, a * lamp * 0.85, 0.24)
+      const fired = Math.max(0, F.runs - 1 - (F.wins - 1))
+      subLine(items, 'w4', `IN ${mmss(secs)}  -  HURT ${F.hurts} TIMES  -  FIRED ${fired} TIMES${best}`, 'fire', 15 * S, L + 4 * S, y + 40 * S, a * lamp * 0.85, 0.24)
     }
     if (F.state === 'won' && F.hintLeft > 0) {
       const p = a * (0.7 + 0.3 * Math.sin(V.t * 2.6))

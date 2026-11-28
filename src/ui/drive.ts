@@ -23,7 +23,7 @@ export const MOVES: Record<string, { word: string; sigil: string; act: string }>
   flick: { word: 'EMBERS', sigil: 'eyes', act: 'OUT OF THE RINGS' },
   sweep: { word: 'SWEEP', sigil: 'sweep', act: 'JUMP IT OR CROSS OVER' },
   eyes: { word: 'EYES', sigil: 'eyes', act: 'KEEP MOVING' },
-  breath: { word: 'FIRE', sigil: 'breath', act: 'JUMP THE FLAMES' },
+  breath: { word: 'FIRE', sigil: 'breath', act: 'GET BEHIND THE MUG' },
   smoke: { word: 'SMOKE', sigil: 'smoke', act: 'FIND THE GAP' },
   tantrum: { word: 'TANTRUM', sigil: 'slam', act: 'JUMP THE POUNDING' }
 }

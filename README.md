@@ -53,6 +53,15 @@ git) or in the environment variables noted at the top of each script.
   `assets/sounds/music-*.ogg`: `sh tools/make_music.sh`; `assets/sounds/voice-*.ogg`: `python -I tools/make_voice.py`
   (needs a Gemini API key in `GEMINI_API_KEY`)
 - `assets/textures/fire-sheet-1..3.png`: `python -I tools/make_fire_sizes.py`
+- `assets/textures/fx-flow*.png`, `fx-curtain.png`, `fx-firering.png`, `fx-beam.png`, `fx-groove.png`, `fx-warn.png`,
+  `fx-closer.png`, `fx-pool.png`, `fx-impact.png`, `fx-shock.png` (the fire, beams and marks of the fight):
+  `python -I tools/make_vfx.py` (run after `make_fight_fx.py`, it repaints some of the same files)
+- `assets/models/fx-stub.glb`, `assets/textures/fx-coal*.png` (the burning stub of his cigar):
+  `blender --background --python tools/blender/build_stub.py`
+- `assets/models/fx-elevator-cab.glb`, `fx-elevator-door.glb` (the elevator opened at the end):
+  `blender --background --python tools/blender/build_elevator.py`
+- `src/bossSockets.ts` (where his eyes are in every clip, for the effects that come out of them):
+  `node tools/boss-sockets.mjs`, again after every new export of `boss.glb`
 - `assets/ui/*.png` and `src/ui/atlas.ts`: `python -I tools/ui2_art.py glyphs bar hearts clock sigils meta`, which runs
   the Blender scripts `tools/blender/ui2_*.py` (needs Libre Baskerville Bold: set `UI2_FONT` to its .ttf)
 

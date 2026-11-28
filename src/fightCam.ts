@@ -33,10 +33,25 @@ let shotLeft = 0
 /** how the stage camera frames the fight now: 'near' (default: low behind the players, looking up at him), 'read'
  *  (pulled back and up while a blow's mark or a shockwave must be read), 'slump' (in front of his head, low, while it
  *  is down on the desk: his face, his hands, the way up) */
-export type Framing = 'near' | 'read' | 'slump'
+export type Framing = 'near' | 'read' | 'slump' | 'top' | 'title' | 'beams' | 'penSide' | 'neck'
 const WIDE_FOV = 52
 /** where the camera wants to be for the players' middle `f` (biased to the one he is after), his skull `k` */
 function wantPose(f: Vector3, k: Vector3, mode: Framing): { at: Vector3; look: Vector3 } {
+  // before the fight: low in front of his desk, looking up at him typing (the title beside him)
+  if (mode === 'title') return { at: Vector3.create(DESK.x + 3, DESK.y + 2.4, DESK.z - 19), look: Vector3.create(DESK.x + 0.5, DESK.y + 9.5, DESK.z + 10) }
+  // his eye beams: from the players' side and above, so his sockets (k) and the burning point (f) are both in frame
+  // and the two beams part instead of lying on top of each other
+  if (mode === 'beams') {
+    const side = f.x > DESK.x ? -1 : 1
+    return {
+      at: Vector3.create(f.x + side * 13, DESK.y + 7, f.z - 15),
+      look: Vector3.create((f.x + k.x) / 2, DESK.y + (k.y - DESK.y) * 0.45, (f.z + k.z) / 2)
+    }
+  }
+  // his pen swat: from the players' right, low, so his skull (which comes down beside it) does not hide it
+  if (mode === 'penSide') return { at: Vector3.create(f.x + 11, DESK.y + 3.5, f.z - 8), look: Vector3.create(f.x, DESK.y + 1.2, f.z) }
+  if (mode === 'neck') return { at: Vector3.create(k.x - 6, DESK.y + 4.2, k.z - 6), look: Vector3.create(k.x - 0.8, DESK.y + 3.6, k.z + 2.5) }
+  if (mode === 'top') return { at: Vector3.create(DESK.x, DESK.y + 48, DESK.z - 1), look: Vector3.create(DESK.x, DESK.y, DESK.z) }
   if (mode === 'slump') {
     // low in front of his bowed head: his crown, both hands and forearms (the way up) in the frame, the collar hidden
     return { at: Vector3.create(k.x + (f.x - k.x) * 0.25, DESK.y + 2.6, k.z - 15), look: Vector3.create(k.x + (f.x - k.x) * 0.1, DESK.y + 2.8, k.z) }
@@ -137,6 +152,7 @@ export function setupFightCam(): void {
     // the stage camera follows the group (biased to the player he is after), low, looking up at him
     const fr = focus()
     const ps = fr.at.filter((p) => Math.abs(p.x - DESK.x) < 30 && Math.abs(p.z - DESK.z) < 14 && p.y > DESK.y - 2)
+    if (!ps.length && fr.mode === 'title') ps.push(DESK)
     if (ps.length) {
       let sx = 0
       let sz = 0
@@ -151,7 +167,7 @@ export function setupFightCam(): void {
         sz += fr.target.z
         w += 1
       }
-      const f = Vector3.create(sx / w, DESK.y, sz / w)
+      const f = fr.mode === 'penSide' && fr.target ? fr.target : Vector3.create(sx / w, DESK.y, sz / w)
       const want = wantPose(f, fr.skull, fr.mode)
       const rate = fr.mode === 'slump' ? 2 : 2.6
       camAt = Vector3.lerp(camAt, want.at, Math.min(1, dt * rate))

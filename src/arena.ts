@@ -90,6 +90,7 @@ let bell: Entity | null = null
 /** start it ringing (phase 3, once a run) */
 export function ringPhone(secs: number): void {
   if (answered) return
+  if (ringing <= 0) console.log('[fight] the phone rings')
   ringing = secs
 }
 export function phoneRinging(): boolean {
