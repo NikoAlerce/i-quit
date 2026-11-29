@@ -219,7 +219,6 @@ export function setupOffice() {
   let frame = -1
   let breath = 0
   let cardT = 0
-  let cardsHidden = false
   engine.addSystem((dt) => {
     t += dt
     cardT += dt
@@ -233,21 +232,15 @@ export function setupOffice() {
         eyeDirty = true
       }
     }
-    // the model's own eye glow and flame cards are hidden: they showed as a flat yellow disc and as cards cutting
-    // through the bone; the fire is drawn inside the sockets by src/eyeFx.ts
-    const hidden = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(0, 0, 0, 0), emissiveIntensity: 0, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } } }
-    if (!cardsHidden) {
-      cardsHidden = true
-      GltfNodeModifiers.createOrReplace(boss, {
-        modifiers: ['eyes', 'flameP', 'flamePB', 'flameN', 'flameNB'].map((n) => ({ path: `Boss/${n}`, castShadows: false, ...hidden }))
-      })
-    }
-    // a blow on him: his whole body white-hot for a few frames (every node's material swapped), then back
-    if (flashWant !== flashShown) {
+    // the node modifiers on him, written when something changes: the cigar in his hand (its lit end repainted as an
+    // ember coal, three heats: tools/make_cigar_coal.py) and, for a few frames after a blow, his whole body white-hot
+    if (flashWant !== flashShown || cigarStep !== cigarShown) {
       flashShown = flashWant
-      const cards = ['eyes', 'flameP', 'flamePB', 'flameN', 'flameNB'].map((n) => ({ path: `Boss/${n}`, castShadows: false, ...hidden }))
+      cigarShown = cigarStep
+      const t = Material.Texture.Common({ src: `assets/textures/cigar-held-${cigarStep}.png` })
+      const cigar = { path: 'Boss/cigarHeld', material: { material: { $case: 'pbr' as const, pbr: { texture: t, emissiveTexture: t, albedoColor: Color4.create(0, 0, 0, 1), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 1, roughness: 0.3, castShadows: false } } } }
       const hot = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(1, 0.93, 0.8, 1), emissiveColor: Color3.create(1, 0.85, 0.6), emissiveIntensity: 6, roughness: 1 } } } }
-      GltfNodeModifiers.createOrReplace(boss, { modifiers: flashShown ? [{ path: '', ...hot }, ...cards] : cards })
+      GltfNodeModifiers.createOrReplace(boss, { modifiers: flashShown ? [{ path: '', ...hot }] : [cigar] })
     }
     if (flashLeft > 0) {
       flashLeft -= dt
@@ -268,6 +261,12 @@ export function setupOffice() {
 let flashLeft = 0
 let flashWant = false
 let flashShown = false
+let cigarStep = 0
+let cigarShown = -1
+/** how hot the coal of the cigar in his hand is: 0 between draws .. 2 on a draw (src/bossFx.ts runCigar) */
+export function setCigarHeat(step: number): void {
+  cigarStep = Math.max(0, Math.min(2, Math.round(step)))
+}
 /** his whole body flashes white-hot for `secs` (a blow landing on him) */
 export function flashBoss(secs: number): void {
   flashLeft = Math.max(flashLeft, secs)
@@ -293,6 +292,8 @@ let eyeShown = 0
 let flareLeft = 0
 let fireEmbers: Entity | null = null
 let fireSmokeE: Entity | null = null
+/** the embers and smoke rising off his fire (src/eyeFx.ts keeps them at his eyes as his head moves) */
+export const eyeRisers = (): Entity[] => [fireEmbers, fireSmokeE].filter((e): e is Entity => !!e)
 /** how much fire rises off his head at each size (embers a second, smoke a second) */
 const FIRE_RATES = [
   [1.5, 0.2],

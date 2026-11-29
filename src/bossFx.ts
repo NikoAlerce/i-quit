@@ -14,7 +14,7 @@ import { Billboard, BillboardMode, engine, Entity, ParticleSystem, PBParticleSys
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { emitter, emitterOn } from './budget'
 import { crossed, span, stream, streamPlane, TEX } from './fightFx'
-import { setDeskCigar } from './office'
+import { setCigarHeat, setDeskCigar } from './office'
 
 export const VILLAIN_TIMING = {
   lean: { frames: 120, handsPlanted: 22, skullOut: 34, laugh: [38, 92] },
@@ -279,4 +279,32 @@ export function bossSmoke(boss: Entity, on: boolean): void {
 /** While he holds the cigar (clip 'cigar', frames 39 to 183) the one in the ashtray and its smoke are hidden. */
 export function cigarInHand(inHand: boolean): void {
   setDeskCigar(!inHand)
+}
+
+// ───────────────────────── the lit end of his cigar ─────────────────────────
+// The model's held cigar keeps the set's baked lit end, which read white: src/office.ts dresses it with a repainted
+// picture (tools/make_cigar_coal.py) at three heats, the coal brightening to hot orange on his draws and dull red
+// between, never white; a thin thread of smoke rises off it all the time. src/bossFight.ts says each frame where the
+// end is (src/bossSockets.ts, null when the cigar is not in his hand) and how hard he is drawing (0..1).
+let thread: Entity | null = null
+export function runCigar(end: Vector3 | null, heat: number): void {
+  setCigarHeat(heat > 0.75 ? 2 : heat > 0.4 ? 1 : 0)
+  if (!thread) {
+    thread = engine.addEntity()
+    Transform.create(thread, { position: Vector3.Zero() })
+    emitter(thread, {
+      active: false, loop: true, rate: 6, maxParticles: 26, lifetime: 4, gravity: 0,
+      simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD, shape: ParticleSystem.Shape.Sphere({ radius: 0.05 }),
+      initialVelocitySpeed: { start: 0.05, end: 0.15 }, additionalForce: Vector3.create(0.03, 0.35, 0),
+      initialSize: { start: 0.12, end: 0.22 }, sizeOverTime: { start: 1, end: 9 },
+      initialRotation: Quaternion.fromEulerDegrees(0, 0, 0), rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 20),
+      initialColor: { start: Color4.create(0.78, 0.72, 0.66, 0.45), end: Color4.create(0.7, 0.66, 0.62, 0.35) },
+      colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(0.6, 0.6, 0.62, 0) },
+      texture: { src: 'assets/textures/fx-smokepuff.png' }, spriteSheet: { tilesX: 4, tilesY: 4, framesPerSecond: 4 },
+      blendMode: PBParticleSystem_BlendMode.PSB_ALPHA, billboard: true
+    })
+  }
+  if (!end) return emitterOn(thread, false)
+  Transform.getMutable(thread).position = end
+  emitterOn(thread, true)
 }

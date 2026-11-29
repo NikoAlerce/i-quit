@@ -78,6 +78,11 @@ export const V = {
   /** each heart's jump (virtual px, up is negative) and opacity: the lost one falls off the row */
   heartY: [0, 0, 0] as number[],
   heartA: [1, 1, 1] as number[],
+  /** the lost heart's flight to the middle of the screen (0..1 of its 0.6 s), -1 = none */
+  heartFly: [-1, -1, -1] as number[],
+  /** the impact frame: how hot the screen's edge is, and which edge */
+  flare: 0,
+  flareSide: 'bottom',
   // overlays
   hurt: 0,
   veins: 0,
@@ -238,7 +243,8 @@ export function setupDrive() {
     V.phaseFlash = Math.max(0, V.phaseFlash - dt * 0.8)
 
     // ── the clock ──
-    const secs = Math.max(0, F.clock)
+    // (the fight's clock shown as the last five minutes before midnight)
+    const secs = Math.max(0, (F.clock * 300) / Math.max(1, F.clockMax))
     const hand = Math.min(30, Math.floor((300 - Math.ceil(secs)) / 10))
     if (hand !== prevHand) V.tick = 1
     prevHand = hand
@@ -267,12 +273,19 @@ export function setupDrive() {
       } else {
         // the lost one: it jumps out of the row, cracks and breaks (frames 1-7) as it falls away and fades; then its
         // place shows the dark cracked heart (8)
-        V.heart[i] = tt < 0.7 ? 1 + Math.min(6, Math.floor((tt / 0.7) * 7)) : 8
-        V.heartY[i] = tt < 0.15 ? -34 * Math.sin((tt / 0.15) * (Math.PI / 2)) : tt < 1.1 ? -34 + 900 * (tt - 0.15) * (tt - 0.15) : 0
-        V.heartA[i] = tt < 0.6 ? 1 : tt < 1.1 ? Math.max(0, 1 - (tt - 0.6) / 0.5) : Math.min(0.75, (tt - 1.3) / 0.5)
+        // the lost one flies to the middle of the screen, large, cracks in two and its halves fall away (0.6 s); its
+        // place in the row then shows the dark cracked heart (8)
+        // (slower than it was: the cracks are seen spreading before the glass gives, then the shards fall)
+        V.heartFly[i] = tt >= 0 && tt < 1.1 ? tt / 1.1 : -1
+        V.heart[i] = tt < 1.1 ? (tt < 0.22 ? 1 : tt < 0.75 ? 2 + Math.min(2, Math.floor(((tt - 0.22) / 0.53) * 3)) : 5 + Math.min(2, Math.floor(((tt - 0.75) / 0.35) * 3))) : 8
+        V.heartY[i] = 0
+        V.heartA[i] = tt < 1.1 ? 0 : Math.min(0.75, (tt - 1.1) / 0.3)
       }
     }
-    V.heartGlow = n === 1 ? 0.55 + 0.45 * Math.max(0, Math.sin(V.t * 7.5)) ** 6 : 0.85 + 0.15 * Math.sin(V.t * 2.3)
+    // the impact frame and the mercy's quiet pulse
+    V.flare = clamp(F.hurtFlare / 0.8)
+    V.flareSide = F.hurtSide
+    V.heartGlow = F.mercy > 0 && n > 0 ? 0.55 + 0.45 * Math.abs(Math.sin(V.t * 9)) : n === 1 ? 0.55 + 0.45 * Math.max(0, Math.sin(V.t * 7.5)) ** 6 : 0.85 + 0.15 * Math.sin(V.t * 2.3)
 
     // ── overlays ──
     // (a hit is told by the player and the hearts, never by a picture over the screen: no veins, no soot, no red)

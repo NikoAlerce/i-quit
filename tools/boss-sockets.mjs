@@ -85,19 +85,25 @@ for (const anim of gltf.animations) {
   }
   const n = Math.floor(len * FPS) + 1
   const nums = []
-  // per frame: the right eye's fire (fireP), the left's (fireN), and a point 0.1 m up the head's own up (its tilt)
-  for (let k = 0; k < n; k++) for (const p of pose(k / FPS, ['fireP', 'fireN', 'head@0,0.1,0', 'head'])) nums.push(...p.map((v) => Math.round(v * 100) / 100))
+  // per frame: the middle of the right eyeball (eyeP), the left's (eyeN), and a point 0.1 m up the head's own up (its
+  // tilt), and the head bone
+  // and the cigar in his hand: its lit end (the ash's tip, 0.075 behind its bone's head) and the bone's head (the two
+  // fall together when the cigar is hidden: its bone is scaled to nothing)
+  for (let k = 0; k < n; k++) for (const p of pose(k / FPS, ['eyeP', 'eyeN', 'head@0,0.1,0', 'head', 'cigar@0,-0.075,0', 'cigar'])) nums.push(...p.map((v) => Math.round(v * 100) / 100))
   out.push(`  ${anim.name}: { len: ${len.toFixed(3)}, n: ${n}, p: [${nums.join(',')}] }`)
 }
 const ts = `// The fire of the Boss's eyes in every clip, in the fight pivot's metres (x across, y up from the desk, z toward him),
-// sampled ${FPS} times a second: per sample the right eye (fireP), the left (fireN), a point 2 m up his head's own up,
-// and his head bone. Written by tools/boss-sockets.mjs from assets/models/boss.glb: run it again after a new export.
+// sampled ${FPS} times a second: per sample the middle of the right eyeball (eyeP), the left's (eyeN), a point 2 m up his head's own up,
+// his head bone, the lit end of the cigar in his hand and its bone.
+// Written by tools/boss-sockets.mjs from assets/models/boss.glb: run it again after a new export.
 export const SOCKET_FPS = ${FPS}
 export const SOCKETS: Record<string, { len: number; n: number; p: number[] }> = {
 ${out.join(',\n')}
 }
-/** where his eyes are in \`clip\` at its own time \`t\` (seconds at speed 1; looping clips wrap): [right eye, left eye,
- *  2 m up his head, his head], pivot's metres (unturned) */
+/** points per sample */
+const PER = 6
+/** where his eyes are in \`clip\` at its own time \`t\` (seconds at speed 1; looping clips wrap): [right eyeball, left
+ *  eyeball, 2 m up his head, his head, the cigar's lit end, the cigar's bone], pivot's metres (unturned) */
 export function sockets(clip: string, t: number, loop = false): [number, number, number][] {
   const c = SOCKETS[clip] ?? SOCKETS.idle
   const f = Math.min(c.n - 1, (loop ? ((t % c.len) + c.len) % c.len : Math.max(0, Math.min(c.len, t))) * SOCKET_FPS)
@@ -105,9 +111,9 @@ export function sockets(clip: string, t: number, loop = false): [number, number,
   const j = Math.min(c.n - 1, i + 1)
   const k = f - i
   const out: [number, number, number][] = []
-  for (let q = 0; q < 4; q++) {
-    const a = (i * 4 + q) * 3
-    const b = (j * 4 + q) * 3
+  for (let q = 0; q < PER; q++) {
+    const a = (i * PER + q) * 3
+    const b = (j * PER + q) * 3
     out.push([c.p[a] + (c.p[b] - c.p[a]) * k, c.p[a + 1] + (c.p[b + 1] - c.p[a + 1]) * k, c.p[a + 2] + (c.p[b + 2] - c.p[a + 2]) * k])
   }
   return out

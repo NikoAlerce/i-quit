@@ -82,7 +82,7 @@ export function setupFightNet(): void {
   shared = engine.addEntity()
   FightShared.create(shared, {
     run: 0, seq: 0, mode: 'wait', phase: 1, move: '', idx: 0, loop: 0, hits: 0, usedSeq: -1, lastHitBy: '', lastHitKind: '',
-    clock: 300, elapsed: 0, seed: 1, target: '', driver: '', crew: 1, gloat: false, why: '', rage: 0
+    clock: 250, elapsed: 0, seed: 1, target: '', driver: '', crew: 1, gloat: false, why: '', rage: 0
   })
   syncEntity(shared, [FightShared.componentId], SyncId.FIGHT)
   engine.addSystem((dt) => {

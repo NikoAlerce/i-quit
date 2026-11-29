@@ -17,8 +17,11 @@ noise coloured by a heat ramp, the alpha eroded at the edges, so nothing reads a
                                                       charred lips, drops of melt, soft at both ends (laid overlapping)
       -> assets/textures/fx-streak.png    128 x 128   a spark: a tiny hot streak (particles draw it along their motion)
       -> assets/textures/fx-flamewhite.png 2048 x 2048 the breath's flipbook as white-blue light (cold fire, tinted)
-      -> assets/textures/fx-eyecoal.png   256 x 256   the live coal at the back of each eye socket
       -> assets/textures/fx-doorlight.png 512 x 1024  the elevator's light fanning across the office floor
+      -> assets/textures/fx-skullcrack.png 512 x 512  a crack in his skull, his fire glowing in it (one per blow)
+      -> assets/textures/fx-cracklight.png 512 x 512  the white-hot crack of light out of his temple on a stomp
+      -> assets/ui/hurt-burn.png          1024 x 1024 the screen's edge catching fire when you are hit (4 frames)
+      -> assets/ui/hurt-burn-side.png     1024 x 1024 the same for the sides
       -> assets/textures/fx-warn.png      512 x 512   where a blow or an ember will land: the lacquer starting to scorch
                                                       in a ring, glowing cinders on it, heat light inside (readable, not a
                                                       drawn circle)
@@ -36,6 +39,7 @@ from PIL import Image
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 OUT = os.environ.get('VFX_OUT') or os.path.join(ROOT, 'assets', 'textures')
+UI_OUT = os.environ.get('VFX_UI_OUT') or os.path.join(ROOT, 'assets', 'ui')
 rng = np.random.default_rng(7731)
 
 
@@ -316,28 +320,6 @@ def shock():
     save('fx-shock.png', rgb, a, raise_=False)
 
 
-def eyecoal():
-    """the live coal at the back of each eye socket: uneven, ember orange to deep red through dark cracks, a soft
-    ragged edge (the socket's rim cuts it in the game)"""
-    n = 256
-    r, th, x, y = polar(n)
-    u = (th / (2 * np.pi)) % 1.0
-    big = fbm(u, np.clip(r, 0, 1), 6, 2, 3)
-    nz = fbm((x + 1) / 2, (y + 1) / 2, 6, 6, 5)
-    crack = np.clip(1 - np.abs(fbm((x + 1) / 2 + 0.3, (y + 1) / 2, 9, 9, 4) - 0.5) * 7, 0, 1)
-    edge = 0.62 + 0.18 * (big - 0.5) * 2
-    body = np.clip((edge - r) / 0.25, 0, 1)
-    hot = np.clip(0.25 + 0.55 * (1 - r / edge) + 0.35 * (nz - 0.5) - 0.45 * crack, 0, 1)
-    halo = np.exp(-(r / 0.75) ** 2) * 0.35
-    a = np.clip(body * (0.75 + 0.25 * nz) + halo * (1 - body), 0, 1) * np.clip((1 - r) / 0.15, 0, 1)
-    stops = np.array([[0.12, 0.01, 0.0], [0.5, 0.04, 0.01], [0.9, 0.2, 0.03], [1.0, 0.45, 0.08]], np.float32)
-    xx = hot * (len(stops) - 1)
-    i = np.clip(np.floor(xx).astype(int), 0, len(stops) - 2)
-    f = (xx - i)[..., None]
-    rgb = stops[i] * (1 - f) + stops[i + 1] * f
-    save('fx-eyecoal.png', rgb, a)
-
-
 def doorlight():
     """the elevator's light thrown across the dark office floor through its opening doors: a fan from the doorway,
     its sides the soft shadows of the door frame (sharper near the door, blurring with distance), falling off with
@@ -355,6 +337,86 @@ def doorlight():
     save('fx-doorlight.png', rgb, a * 0.95)
 
 
+def hurtburn():
+    """the screen's edge catching fire when you are hit: four frames of a ragged front of flame eating in from the edge
+    (a hot white-yellow rim where it burns, orange tongues, a charred dark band and embers behind it), for the HUD
+    (assets/ui/hurt-burn.png: frames stacked, each 1024 x 256, the edge along the bottom; the HUD turns it for the
+    sides by cropping)"""
+    W_, H_ = 1024, 256
+    out = np.zeros((H_ * 4, W_, 4), np.float32)
+    u, v = grid(H_, W_)
+    up = 1 - v                                      # 0 at the screen's edge .. 1 inward
+    for k in range(4):
+        sh = k / 4.0
+        n = warped((u + sh * 0.13) % 1.0, v * 0.8 + sh, 12, 2, 2.4)
+        tongues = fbm((u + sh * 0.07) % 1.0, v * 0 + sh, 26, 1, 3)
+        fine = warped((u + 0.3 + sh * 0.21) % 1.0, v + sh, 30, 4, 1.4, 4)
+        reach = 0.32 + 0.45 * tongues + 0.15 * (n - 0.5)
+        d = np.clip((reach - up) / (0.12 + 0.2 * up), 0, 1) * np.clip(0.45 + 1.1 * (fine - 0.3), 0, 1)
+        char = np.clip(1 - up / 0.22, 0, 1) * (0.6 + 0.4 * n)        # the burnt edge itself, dark
+        rim = np.exp(-((up - reach * 0.85) / 0.05) ** 2) * d
+        hot = np.clip(0.2 + 0.45 * (1 - up / max(1e-3, 0.8)) * d + 0.45 * rim, 0, 1)
+        emb = (rng.random((H_, W_)) > 0.9985) * (up < reach + 0.15) * (up > 0.05)
+        emb = np.clip(emb + np.roll(emb, 1, 0) * 0.6 + np.roll(emb, 1, 1) * 0.6, 0, 1)
+        glow = np.clip(d + emb, 0, 1)
+        rgb = heat(0.15 + 0.75 * hot) * glow[..., None] + np.array([0.04, 0.02, 0.01]) * (char * (1 - glow))[..., None]
+        a = np.clip(glow * 0.95 + char * 0.85 * (1 - glow), 0, 1)
+        out[k * H_:(k + 1) * H_, :, :3] = rgb
+        out[k * H_:(k + 1) * H_, :, 3] = a
+    img = (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
+    Image.fromarray(img, 'RGBA').save(os.path.join(UI_OUT, 'hurt-burn.png'), optimize=True)
+    print('hurt-burn.png', W_, 'x', H_ * 4)
+    # the same turned for the left edge (frames side by side, each 256 x 1024: the edge along the left; the HUD flips it
+    # for the right)
+    side = Image.new('RGBA', (H_ * 4, W_))
+    full = Image.fromarray(img, 'RGBA')
+    for k in range(4):
+        side.paste(full.crop((0, k * H_, W_, (k + 1) * H_)).transpose(Image.ROTATE_270), (k * H_, 0))
+    side.save(os.path.join(UI_OUT, 'hurt-burn-side.png'), optimize=True)
+
+
+def skullcrack():
+    """a crack in his skull: forked fissures with his fire glowing in them, chipped dark bone at their lips, readable
+    from across the desk (laid on the cranium, one more for every blow)"""
+    n = 512
+    r, th, x, y = polar(n)
+    a = np.zeros((n, n), np.float32)
+    glow = np.zeros((n, n), np.float32)
+    pts = []
+    def branch(x0, y0, ang, length, width, depth):
+        steps = int(length * 240)
+        px, py = x0, y0
+        for i in range(steps):
+            ang += rng.normal(0, 0.07) + (0.5 if rng.random() < 0.02 else 0) * rng.choice([-1, 1])
+            px += np.cos(ang) / 240
+            py += np.sin(ang) / 240
+            pts.append((px, py, width * (1 - i / steps * 0.7)))
+            if depth < 3 and rng.random() < 0.015:
+                branch(px, py, ang + rng.choice([-1, 1]) * (0.6 + rng.random() * 0.6), length * 0.45, width * 0.6, depth + 1)
+    for k in range(4):
+        branch(0, 0, k * np.pi / 2 + rng.normal(0, 0.4), 0.85 + rng.random() * 0.1, 0.04, 0)
+    for (px, py, w) in pts[::2]:
+        d = np.hypot(x - px, y - py)
+        a = np.maximum(a, np.clip(1 - d / (w * 2.2), 0, 1))
+        glow = np.maximum(glow, np.clip(1 - d / (w * 0.55), 0, 1))
+    a *= np.clip((1 - r) / 0.1, 0, 1)
+    rgb = heat(0.35 + 0.65 * glow) * glow[..., None] + np.array([0.06, 0.04, 0.03]) * ((a - glow).clip(0, 1))[..., None]
+    save('fx-skullcrack.png', rgb, np.clip(a, 0, 1))
+
+
+def cracklight():
+    """the white-hot crack of light out of his temple when he is stomped: jagged rays bursting from a point"""
+    n = 512
+    r, th, x, y = polar(n)
+    u = (th / (2 * np.pi)) % 1.0
+    rays = fbm(u, 0.5 + 0 * r, 34, 1, 3)
+    ray = np.clip((rays - 0.55) * 6, 0, 1) * np.clip(1 - r / (0.5 + 0.5 * rays), 0, 1) ** 1.5
+    core = np.clip(1 - r / 0.18, 0, 1) ** 1.2
+    halo = np.exp(-(r / 0.35) ** 2) * 0.5
+    g = np.clip(ray + core + halo, 0, 1)
+    save('fx-cracklight.png', heat(0.55 + 0.45 * g), g * np.clip((1 - r) / 0.08, 0, 1))
+
+
 def flamewhite():
     """the breath's flipbook (fx-flamejet.png, tools/make_flame_jet.py) as white light with its shape: particles tint it
     (the cold white-blue fire of the stub you throw back)"""
@@ -364,7 +426,8 @@ def flamewhite():
     save('fx-flamewhite.png', rgb, src[..., 3], raise_=False)
 
 
-for f in (flow, flowcore, curtain, firering, beam, groove, streak, warn, closer, pool, impact, shock, flamewhite, eyecoal, doorlight):
+hurtburn()
+for f in (flow, flowcore, curtain, firering, beam, groove, streak, warn, closer, pool, impact, shock, flamewhite, doorlight, skullcrack, cracklight):
     f()
 
 # a contact sheet over black

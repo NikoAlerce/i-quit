@@ -2357,6 +2357,7 @@ def villain_clips():
 
     TAKE_LEAN = float(os.environ.get('TAKE_LEAN', '3.0'))   # leaning to the ashtray: it is at his arm's full reach
     PICK_J = int(os.environ.get('PICK_J', '1'))
+    PICK_ALONG = float(os.environ.get('PICK_ALONG', '0.095'))   # from the coal's face, of its 0.12
     SMOKE_TILT = float(os.environ.get('SMOKE_TILT', '35'))   # (the thumb then rests on it)
     PICK_T = float(os.environ.get('PICK_T', '0.5'))
     PICK_OFF = float(os.environ.get('PICK_OFF', '0.016'))
@@ -2484,15 +2485,49 @@ def villain_clips():
     if PICK_Y.y > 0:
         PICK_Y = -PICK_Y
 
+    TAKE_REL = {}   # side -> the held cigar in the hand's own frame, as it was taken up from where it lies
+
     def take_pose(sd, preset, lift=0.0, held=False):
-        """the hand over the ashtray's cigar, palm down, fingers across it: 'open' above it, 'pick' closed round it"""
-        tgt = ASH_C + Vector((0, 0, lift))
-        hand_to(sd, lambda: grip(sd, 'pick')[0], tgt, PICK_Y, (0, 0, -1), preset, (-1.0, 0.5, 0.2))
+        """the hand over the ashtray's cigar, palm down, its knuckles along the cigar so the fingers come down across
+        it: 'open' above it, 'pick' closed round it. At lift 0 the held cigar lies exactly where the ashtray's lies
+        (the hand-off shows no jump); lifted, it goes with the hand as it was taken."""
+        tgt = _lit + ASH_AX * PICK_ALONG + Vector((0, 0, lift))   # the fingers round it toward its mouth end
+        y_, n_ = PICK_Y.copy(), Vector((0, 0, -1))
+        for _ in range(4):
+            hand_to(sd, lambda: grip(sd, 'pick')[0], tgt, y_, n_, preset, (-1.0, 0.5, 0.2))
+            acr = grip(sd, 'pick')[1]
+            ax_ = ASH_AX if acr.dot(ASH_AX) > 0 else -ASH_AX
+            ah = Vector((acr.x, acr.y, 0)).normalized()
+            yaw = math.atan2(ah.cross(ax_).z, ah.dot(ax_))          # the knuckles turned along the cigar
+            y_ = Matrix.Rotation(yaw, 3, 'Z') @ y_
+            tilt = math.asin(max(-1.0, min(1.0, acr.z)))            # and level with it (whichever way does it)
+            best_ = None
+            for sg in (1, -1):
+                nc = Matrix.Rotation(sg * tilt, 3, y_.normalized()) @ n_
+                hand_rot(sd, y_, nc)
+                z_ = abs(grip(sd, 'pick')[1].z)
+                if best_ is None or z_ < best_[0]:
+                    best_ = (z_, nc)
+            n_ = best_[1]
+        hand_to(sd, lambda: grip(sd, 'pick')[0], tgt, y_, n_, preset, (-1.0, 0.5, 0.2))
         if os.environ.get('GRIP_DEBUG'):
-            print('GRIPDBG', CUR['clip'], preset, 'miss', round((grip(sd, 'pick')[0] - tgt).length, 4), 'palm', [round(x, 2) for x in palm_w(sd)])
+            g_, acr = grip(sd, 'pick')
+            print('GRIPDBG', CUR['clip'], preset, lift, 'miss', round((g_ - tgt).length, 4), 'knuckles to cigar deg',
+                  round(math.degrees(acr.angle(ASH_AX if acr.dot(ASH_AX) > 0 else -ASH_AX)), 1),
+                  'palm', [round(x, 2) for x in palm_w(sd)])
         if held:
-            g, a = grip(sd, 'pick')
-            place_cigar(sd, 'pick', 1.0 if a.dot(ASH_AX) > 0 else -1.0)
+            cb = pbx['cigar']
+            hm = pbx['hand' + sd].matrix
+            if lift == 0.0:
+                cb.matrix = Matrix.Translation(ASH_C - ASH_AX * 0.0205) @                     Vector((0, 1, 0)).rotation_difference(ASH_AX).to_matrix().to_4x4()
+                bpy.context.view_layer.update()
+                TAKE_REL[sd] = hm.inverted() @ cb.matrix
+            elif sd in TAKE_REL:
+                cb.matrix = hm @ TAKE_REL[sd]
+                bpy.context.view_layer.update()
+            else:
+                g, a = grip(sd, 'pick')
+                place_cigar(sd, 'pick', 1.0 if a.dot(ASH_AX) > 0 else -1.0)
             show_cigar()
         else:
             hide_cigar()
@@ -3486,6 +3521,16 @@ def villain_clips():
     def hand_at(sd, tip, hdir, pole):
         reach(sd, wrist_for(sd, tip, hdir), pole, hdir)
 
+    def tip_to(sd, fn, preset, target, hdir, pole):
+        """the tip of finger fn (its last piece's end) put on target, the hand along hdir, its fingers set to preset"""
+        fingers(sd, preset)
+        w = wrist_for(sd, target, hdir) - Vector(hdir).normalized() * 0.08
+        for _ in range(6):
+            reach(sd, w, pole, hdir)
+            bpy.context.view_layer.update()
+            w = w + (Vector(target) - pbx[FINGER[sd][fn][-1]].tail)
+        reach(sd, w, pole, hdir)
+
     # -- flick: takes his cigar from the ashtray, draws on it, then flicks it at the players three times with a snap of
     #    the wrist (the game throws a burning stub at each snap), contempt in his look; puts it back --
     act = new_clip('flick')
@@ -3564,7 +3609,8 @@ def villain_clips():
     act = new_clip('swatMug')
     ML = 80
     M_HIT = 35
-    m_back = MUG + Vector((0.055, MUG_R + 0.014, 0.050))      # fingertips just past the mug, the hand on its near side
+    m_back = MUG + Vector((0.055 + 0.0087, MUG_R + 0.014 - 0.015, 0.050))   # fingertips just past the mug, the hand
+    #    on its near side: touching it at the contact frame (measured against the scene's own mug, set-props.glb)
     MDIR = Vector((1.0, 0.0, 0.0))                           # the hand lying across the mug's back, fingers out
 
     def mug_body(k, look_pt):
@@ -3621,7 +3667,8 @@ def villain_clips():
     act = new_clip('swatPen')
     PNL = 85
     P_HIT2 = 31
-    p_back = PEN + Vector((0.0, 0.011, 0.010))               # the fingertips on the pen's near side
+    p_back = PEN + Vector((0.0047, 0.011 - 0.0106, 0.010 - 0.0097))   # the fingertip on the pen's near side (measured
+    #    against the scene's own pen, set-props.glb: touching it at the contact frame)
     PDIR = Vector((0.0, -0.96, -0.28))                       # the fingers nearly flat along the desk
 
     def pen_body(k, look_pt):
@@ -3643,12 +3690,14 @@ def villain_clips():
     pen_body(0.6, PEN)
     hand_at('P', p_back + Vector((0.03, 0.12, 0.10)), (0.0, -0.6, -0.8), (1.0, 0.3, 0.6))
     key_all(16)
+    PU = Vector((math.cos(math.radians(24)), math.sin(math.radians(24)), 0.0))
+    PEN_T = PEN + PU * -0.03 + Vector((0.0, 0.0055, 0.0035))   # the index's tip against the pen's near, upper side
     pen_body(1.0, PEN)
-    hand_at('P', p_back + Vector((0.0, 0.03, 0.03)), PDIR, (1.0, 0.3, 0.6))   # poised behind it
+    tip_to('P', 'index', 'point', PEN_T + Vector((0.0, 0.03, 0.025)), PDIR, (1.0, 0.3, 0.6))   # poised behind it
     jaw(6)
     key_all(P_HIT2 - 4)
     pen_body(1.0, PEN)
-    hand_at('P', p_back, PDIR, (1.0, 0.3, 0.6))
+    tip_to('P', 'index', 'point', PEN_T, PDIR, (1.0, 0.3, 0.6))
     jaw(10)
     key_all(P_HIT2)                           # contact
     pen_body(1.02, PLAYERS)
@@ -3687,14 +3736,29 @@ def villain_clips():
         turn_('chest', 'X', -6 + chest + shake)             # sitting back, at ease
         turn_('neck', 'X', 2 - neck_back)
         turn_('head', 'X', 6 - head_back)
+        if hand == 'ash':                    # leaning to the ashtray (it is at his arm's full reach)
+            turn_('spine', 'X', 8 * TAKE_LEAN)
+            turn_('chest', 'Z', -7 * TAKE_LEAN)
+            turn_('chest', 'X', 12 - chest)
         # the left hand at rest on the desk, drumming: its fingers lifted and let fall, the hand itself still
         dr_ = 1.0 if drum > 0 else 0.0
         fingers('P', 'relaxed', {'index': (-16 * dr_, 0, 0), 'middle': (-7 * dr_, 0, 0), 'ring': (4 * dr_, 0, 0)})
         fist_to('P', (0.30, -0.25), (0.9, 0.55, -0.35), (0.08, -0.9, -0.45), 0.006)
         if hand == 'mouth':                  # the cigar's mouth end between his teeth
             draw_pose('N')
-        elif hand == 'ash':                  # over the ashtray, a tap of the finger to knock the ash off
-            smoke_hand('N', at, Vector((0.25, -0.6, -0.3)))
+        elif hand == 'ash':                  # the cigar's ash tip brought over the ashtray's bowl, palm up: a tap
+            hd_, pd_ = Vector((0.2, -0.6, -0.65)), Vector((0.2, 0.6, 0.8))
+            w_ = at + Vector((0.02, 0.07, 0.04))
+            for _ in range(5):
+                smoke_hand('N', w_, hd_, pd_)
+                cb_ = pbx['cigar']
+                tip_ = cb_.matrix.translation - (cb_.matrix.to_3x3() @ Vector((0, 1, 0))).normalized() * 0.079
+                w_ = w_ + (at - tip_)
+            smoke_hand('N', w_, hd_, pd_)
+            if os.environ.get('GRIP_DEBUG'):
+                cb_ = pbx['cigar']
+                tip_ = cb_.matrix.translation - (cb_.matrix.to_3x3() @ Vector((0, 1, 0))).normalized() * 0.079
+                print('ASHTAP tip miss', round((tip_ - at).length, 4), 'tip', [round(x, 3) for x in stage.boss_to_set(tip_)])
         else:
             d_ = (REST_D + Vector((wag, 0, 0))).normalized()
             smoke_hand('N', REST_W + (at if at is not None else Vector()), d_)
@@ -3728,14 +3792,16 @@ def villain_clips():
     for f, dz in ((SM['glance'][0], 0.0), (234, 0.003), (SM['glance'][1], 0.0)):   # a look down at them
         smoke_pose(head_back=-8, jaw_deg=3, drum=dz)
         k(f)
-    a_ = ash + Vector((0.02, 0.02, 0.10))
+    a_ = Vector(stage.set_to_boss((-8.95, 5.75, 1.10)))          # the ash's tip over the ashtray's bowl (clear of
+    #    the cigar lying in its rest, in case the scene shows it)
+    a_dn = Vector(stage.set_to_boss((-8.95, 5.75, 0.84)))         # tapped down to just over its rim
     smoke_pose('ash', jaw_deg=3, at=a_)
     k(SM['tap'][0])
-    smoke_pose('ash', jaw_deg=3, at=a_ + Vector((0, 0, -0.02)))   # tap
+    smoke_pose('ash', jaw_deg=3, at=a_dn)   # tap
     k(258)
     smoke_pose('ash', jaw_deg=3, at=a_)
     k(262)
-    smoke_pose('ash', jaw_deg=3, at=a_ + Vector((0, 0, -0.02)))   # tap
+    smoke_pose('ash', jaw_deg=3, at=a_dn)   # tap
     k(265)
     smoke_pose('ash', jaw_deg=3, at=a_)
     k(SM['tap'][1])
@@ -4437,6 +4503,44 @@ if CLIP:  # a strip of moments of the clip, to judge the motion
         for o in scene.objects:
             if o.type == 'MESH' and (o.name.startswith(('sheet', 'computer', 'desk-', 'lamp', 'mug', 'binder', 'pen-'))):
                 o.hide_render = True
+    if os.environ.get('SETPROPS'):   # the real ashtray, cigar, mug and pen of the scene (assets/models/set-*.glb)
+        for part_ in os.environ['SETPROPS'].split(','):
+            _b4 = set(bpy.data.objects)
+            bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, 'assets', 'models', part_ + '.glb'))
+            print('SETPROPS', part_, [o.name for o in bpy.data.objects if o not in _b4][:12])
+    if os.environ.get('TAKECHECK'):   # the held cigar against the ashtray's, in the render (clip:frame;...)
+        _sc = bpy.data.objects.get('cigar')
+        for tc_ in os.environ['TAKECHECK'].split(';'):
+            nm_, fr_ = tc_.split(':')
+            rig.animation_data.action = bpy.data.actions[nm_]
+            scene.frame_set(int(fr_))
+            dg_ = bpy.context.evaluated_depsgraph_get()
+            ev_ = cigar_held.evaluated_get(dg_)
+            hv = np.array([(ev_.matrix_world @ v.co)[:] for v in ev_.data.vertices])
+            sv = np.array([(_sc.matrix_world @ v.co)[:] for v in _sc.data.vertices]) if _sc else hv
+            cb_ = rig.pose.bones['cigar']
+            print('TAKECHECK', nm_, fr_, 'held centre', hv.mean(0).round(3), 'ashtray cigar centre', sv.mean(0).round(3),
+                  'held bbox', hv.min(0).round(2), hv.max(0).round(2), 'set bbox', sv.min(0).round(2), sv.max(0).round(2),
+                  'bone head (set m)', (rig.matrix_world @ cb_.head).to_tuple(3), 'scale', cb_.scale[:])
+    if os.environ.get('PROPCHECK'):   # the bone hand against the mug and the pen as they stand (clip:frame;...)
+        for tc_ in os.environ['PROPCHECK'].split(';'):
+            nm_, fr_ = tc_.split(':')
+            rig.animation_data.action = bpy.data.actions[nm_]
+            scene.frame_set(int(fr_))
+            dg_ = bpy.context.evaluated_depsgraph_get()
+            ev_ = bones.evaluated_get(dg_)
+            W_ = np.array([(ev_.matrix_world @ v.co)[:] for v in ev_.data.vertices])
+            r_ = np.hypot(W_[:, 0] - 12.5, W_[:, 1] - 6.8)            # the mug: 0.86 round, 1.95 tall, at (12.5, 6.8)
+            dr_ = np.maximum(r_ - 0.86, 0)
+            dz_ = np.maximum(np.maximum(W_[:, 2] - 1.95, -W_[:, 2]), 0)
+            inside = (r_ < 0.86) & (W_[:, 2] > 0) & (W_[:, 2] < 1.95)
+            gm = np.where(inside, -np.minimum(0.86 - r_, 1.95 - W_[:, 2]), np.hypot(dr_, dz_))
+            u_ = np.array((math.cos(math.radians(24)), math.sin(math.radians(24)), 0.0))
+            c_ = np.array((2.5, -2.4, 0.24))
+            t_ = np.clip((W_ - c_) @ u_, -1.35, 1.35)
+            gp = np.linalg.norm(W_ - c_ - np.outer(t_, u_), axis=1) - 0.1
+            print('PROPCHECK', nm_, fr_, 'mug gap', round(float(gm.min()), 3), 'at', W_[gm.argmin()].round(2),
+                  'pen gap', round(float(gp.min()), 3), 'at', W_[gp.argmin()].round(2), 'set metres')
     stand_in = [o for o in scene.objects if o.name.startswith('p-')]
     eyes.hide_render = True                  # (the old ember-and-flame eyes: not in the model any more)
     for fl in flame_objs.values():

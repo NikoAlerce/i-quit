@@ -168,6 +168,12 @@ export function spawnWave(x: number, z: number, speed: number, delay = 0, reach 
 }
 /** the shockwaves rolling now: centre and radius (for the camera) */
 export const wavesNow = () => waves.filter((w) => w.live && w.delay <= 0).map((w) => ({ x: w.x, z: w.z, r: w.r }))
+/** The same wall of fire, harmless: what a stomp on his temple sends across the desk. */
+export function spawnRing(x: number, z: number, speed: number): void {
+  spawnWave(x, z, speed, 0)
+  const w = waves.find((q) => q.live && q.x === x && q.z === z && q.r === 0.5)
+  if (w) w.hit = true
+}
 function endWave(w: Wave): void {
   w.live = false
   park(w.ring)
@@ -297,7 +303,7 @@ function runThrown(dt: number, p: Vector3 | null, hurt: Hurt): void {
       if (t.y <= DESK.y + k.r) {
         t.y = DESK.y + k.r
         t.stage = 'roll'
-        sfx('slam', Vector3.create(t.x, DESK.y, t.z), 0.5, t.kind === 'mug' ? 1.3 : 1.7)
+        sfx('slam', Vector3.create(t.x, DESK.y, t.z), 1, t.kind === 'mug' ? 0.9 : 1)
         burst(Vector3.create(t.x, DESK.y + 0.3, t.z), 'dust', 0.5)
       }
     } else {
@@ -310,7 +316,7 @@ function runThrown(dt: number, p: Vector3 | null, hurt: Hurt): void {
       }
       if (left <= 0.05 || want < 0.05) {
         t.stage = 'rest'
-        sfx('slam', Vector3.create(t.x, DESK.y, t.z), 0.4, 1.5)
+        sfx('slam', Vector3.create(t.x, DESK.y, t.z), 0.9, 1)
         console.log(`[fight] ${t.kind} rests at ${t.x.toFixed(1)},${t.z.toFixed(1)}`)
         if (t.kind === 'mug') {
           mugAt = Vector3.create(t.x, DESK.y, t.z)
@@ -379,6 +385,11 @@ function thrownPass(p: Vector3): number {
 export const propSwatted = (kind: Kind) => thrown.some((t) => t.kind === kind && t.gone)
 /** where the mug lies after it stopped (null while it has not been swatted, or is still rolling) */
 export const mugResting = () => mugAt
+/** something of his is coming, travelling or landing on the desk now (a roller, a shockwave, a thrown prop, a stub in
+ *  the air): for the dead-air count */
+export function anyLive(): boolean {
+  return rollers.some((r) => r.live && !r.rest) || waves.some((w) => w.live) || thrown.some((t) => t.gone && t.stage !== 'rest') || embers.some((m) => m.live && !m.landed)
+}
 /** (the test player's hook) the swatted mug rolling at `p` (too tall to jump): which way to step out of its path */
 export function mugComing(p: Vector3): { x: number; z: number } | null {
   for (const t of thrown) {
@@ -946,12 +957,12 @@ export function carryStub(at: Vector3 | null, spin = 0): void {
   }
 }
 export const THROW_G = 12
-type Throw = { at: Vector3; v: Vector3; t: number; target: () => { at: Vector3; r: number }; hit: (at: Vector3) => void; miss: (at: Vector3) => void }
+type Throw = { home?: number; closest?: number; at: Vector3; v: Vector3; t: number; target: () => { at: Vector3; r: number }; hit: (at: Vector3) => void; miss: (at: Vector3) => void }
 let thrw: Throw | null = null
-export function throwStub(from: Vector3, v: Vector3, target: () => { at: Vector3; r: number }, hit: (at: Vector3) => void, miss: (at: Vector3) => void): void {
+export function throwStub(from: Vector3, v: Vector3, target: () => { at: Vector3; r: number }, hit: (at: Vector3) => void, miss: (at: Vector3) => void, home = 0): void {
   if (!shot) shot = makeShot()
   shot.live = false
-  thrw = { at: from, v, t: 0, target, hit, miss }
+  thrw = { at: from, v, t: 0, target, hit, miss, home }
   coal(shot, 'cold')
   emitterOn(shot.fire, true)
   emitterOn(shot.smoke, true)
@@ -968,6 +979,12 @@ function runThrow(dt: number): void {
   if (!thrw || !shot) return
   const w = thrw
   const prev = w.at
+  if (w.home && w.t < w.home) {
+    // (thrown at his head: it arrives where his head is when it gets there, on the same kind of arc)
+    const left = Math.max(0.06, w.home - w.t)
+    const tg0 = w.target().at
+    w.v = Vector3.create((tg0.x - prev.x) / left, (tg0.y - prev.y) / left + (THROW_G * left) / 2, (tg0.z - prev.z) / left)
+  }
   w.v = Vector3.create(w.v.x, w.v.y - THROW_G * dt, w.v.z)
   w.at = Vector3.add(prev, Vector3.scale(w.v, dt))
   w.t += dt
@@ -982,6 +999,7 @@ function runThrow(dt: number): void {
   const L2 = sx * sx + sy * sy + sz * sz || 1e-6
   const k = Math.max(0, Math.min(1, ((tg.at.x - prev.x) * sx + (tg.at.y - prev.y) * sy + (tg.at.z - prev.z) * sz) / L2))
   const q = Vector3.create(prev.x + sx * k, prev.y + sy * k, prev.z + sz * k)
+  w.closest = Math.min(w.closest ?? 99, Vector3.distance(q, tg.at))
   if (Vector3.distance(q, tg.at) < tg.r) {
     endThrow()
     burst(q, 'fire', 1.6)
@@ -995,6 +1013,7 @@ function runThrow(dt: number): void {
     burst(at, 'dust', 0.4)
     if (Math.abs(at.x - DESK.x) < EDGE_X && Math.abs(at.z - DESK.z) < EDGE_Z) decal('scorch', at.x, at.z, 2.2, 6)
     sfx('fire', at, 0.5, 1.5)
+    console.log(`[fight] (the stub passed ${(w.closest ?? 99).toFixed(2)} m from his head's middle at its nearest, after ${w.t.toFixed(2)} s)`)
     w.miss(at)
   }
 }

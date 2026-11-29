@@ -1,7 +1,7 @@
 // What comes out of the Boss's eyes (src/bossFight.ts says where his eyes are each frame, from the table of
 // src/bossSockets.ts, and when):
-//   FIRE    the fire of his eyes, born deep in the sockets: a live coal at the back of each, then flames rising in it,
-//           filling it, spilling over the brow as his rage grows (src/office.ts keeps the level: 0 the coal alone;
+//   FIRE    the fire round his eyeballs: a glow on the socket's walls behind each, flames licking out between the
+//           ball and the rim, wreathing the eye as his rage grows (src/office.ts keeps the level: 0 the glow alone;
 //           1..3), a flare and a gout of fire when it steps up.
 //   BEAMS   his 'eyes' attack: two beams from the sockets converging on a point on the desk. A thin aiming line first
 //           (the tell), then each a blinding thread in a red glow (fx-beam streaming along crossed planes), flickering;
@@ -11,28 +11,29 @@ import { Billboard, BillboardMode, engine, Entity, ParticleSystem, PBParticleSys
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { emitter, emitterOn } from './budget'
 import { crossed, lay, paint, park, quad, span, stream, TEX } from './fightFx'
-import { DESK, eyeColor, eyeFireLevel, eyeFlaring } from './office'
+import { DESK, eyeColor, eyeFireLevel, eyeFlaring, eyeRisers } from './office'
 
 export type Eyes = { P: Vector3; N: Vector3; up: Vector3; head: Vector3 }
 
 // ───────────────────────── the fire of his eyes ─────────────────────────
-// Everything is born INSIDE the orbit, deep behind its rim, so the bone hides its root and it is seen through the
-// opening: at the back of each socket a live coal (fx-eyecoal, a billboard: the rim cuts it like the socket's own
-// edge) and its glow on the socket's walls; above it the flames (the flipbook fx-flamejet, world-space particles that
-// rise UP whatever way his head lies), small and kept in the socket at the first level, filling it and rising out of
-// the top of the opening at the second, spilling over the upper rim and licking up the brow at the third. The model's
-// own eye glow and flame cards are hidden (src/office.ts).
-/** how deep in the socket things sit, metres behind the eye's point (the orbit's back wall is ~0.8 m behind it) */
-const COAL_DEPTH = 0.62
+// His eyes are eyeballs in the model now; the fire burns AROUND each one, never in front of it: a glow on the socket's
+// walls behind the ball (a billboard set deeper than the ball: the ball hides its middle, the bone its outside, so
+// what shows is a rim of light between the ball and the orbit), and flames (the flipbook fx-flamejet, particles that
+// ride with the socket) born behind and above the ball, licking out between it and the upper rim, more and taller as
+// his rage grows, until at the top the whole eye is wreathed and trails fire. Placed every frame from the eye table
+// (src/bossSockets.ts: the eyeballs' own bones), looked up a frame ahead (the renderer shows what we send a frame late).
 const LEVELS = [
-  // per level: particles a second, size from, size to, life, rise (m/s²), how far forward of straight up they leave,
-  // how deep they are born (m behind the eye's point), the coal's size
-  { rate: 0, s0: 0, s1: 0, life: 0.5, rise: 0, lean: 0, depth: 0.4, coal: 0.62 },
-  { rate: 16, s0: 0.28, s1: 0.5, life: 0.42, rise: 1.4, lean: 0, depth: 0.42, coal: 0.7 },
-  { rate: 26, s0: 0.7, s1: 1.2, life: 0.7, rise: 3.2, lean: 1.1, depth: 0.12, coal: 0.74 },
-  { rate: 34, s0: 1.2, s1: 2.3, life: 1.0, rise: 5.0, lean: 1.8, depth: -0.12, coal: 0.78 }
+  // per level: particles a second, size from, size to, life, rise, lean out of the socket, how far round the ball they
+  // are born (0 over its top only .. 1 all round), the glow's size and strength
+  { rate: 0, s0: 0, s1: 0, life: 0.5, rise: 0, lean: 0, round: 0, glow: 1.2, gk: 0.55 },
+  { rate: 14, s0: 0.35, s1: 0.65, life: 0.45, rise: 2.0, lean: 0.25, round: 0, glow: 1.45, gk: 0.75 },
+  { rate: 22, s0: 0.6, s1: 1.1, life: 0.6, rise: 3.0, lean: 0.45, round: 0.4, glow: 1.7, gk: 0.9 },
+  { rate: 32, s0: 0.9, s1: 1.9, life: 0.8, rise: 4.8, lean: 0.7, round: 1, glow: 2.1, gk: 1 }
 ]
-type EyeFire = { flames: Entity; coal: Entity; wall: Entity }
+/** the eyeball's radius (metres, the Boss at 20 times a man) and how far behind its middle the glow sits */
+const BALL_R = 0.42
+const GLOW_BACK = 0.55
+type EyeFire = { flames: Entity; glow: Entity; glowKey: string }
 let eyeFires: EyeFire[] = []
 let flameKey = ''
 let fireT = 0
@@ -40,16 +41,17 @@ function flameDef(level: number, c: Color3, flare: boolean) {
   const L = LEVELS[level]
   const k = flare ? 1.3 : 1
   return {
-    active: L.rate > 0, loop: true, rate: L.rate * k, maxParticles: 40, lifetime: L.life, gravity: 0,
+    active: L.rate > 0, loop: true, rate: L.rate * k, maxParticles: 34, lifetime: L.life, gravity: 0,
     // (local: the flames stay in his sockets when his head jerks, instead of trailing in the air)
-    simulationSpace: PBParticleSystem_SimulationSpace.PSS_LOCAL, shape: ParticleSystem.Shape.Cone({ angle: 18, radius: 0.12 }),
-    initialVelocitySpeed: { start: 0.7, end: 1.6 }, additionalForce: Vector3.create(0, L.rise * k, 0),
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_LOCAL,
+    shape: L.round > 0 ? ParticleSystem.Shape.Sphere({ radius: BALL_R * (0.9 + 0.4 * L.round) }) : ParticleSystem.Shape.Cone({ angle: 25, radius: BALL_R * 0.6 }),
+    initialVelocitySpeed: { start: 0.4, end: 1.0 }, additionalForce: Vector3.create(0, L.rise * k, 0),
     initialSize: { start: L.s0 * k, end: L.s1 * k }, sizeOverTime: { start: 0.6, end: 1.2 },
     initialRotation: Quaternion.fromEulerDegrees(0, 0, 0), rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 60),
     initialColor: { start: Color4.create(c.r, c.g, c.b, 1), end: Color4.create(c.r, c.g * 0.85, c.b * 0.8, 1) },
     colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(1, 0.55, 0.25, 0) },
     // (white-blue in the last phase: the white flipbook takes the tint, the orange one cannot)
-    texture: { src: TEX(c.b > c.r ? 'flamewhite' : 'flamejet') }, spriteSheet: { tilesX: 8, tilesY: 8, framesPerSecond: 30 / L.life }, // (the young, bright half)
+    texture: { src: TEX(c.b > c.r ? 'flamewhite' : 'flamejet') }, spriteSheet: { tilesX: 8, tilesY: 8, framesPerSecond: 30 / L.life },
     blendMode: PBParticleSystem_BlendMode.PSB_ADD, billboard: true
   }
 }
@@ -59,14 +61,14 @@ const billboard = (tex: string, c: Color3, glow: number, alpha: number) => {
   Transform.getMutable(e).rotation = Quaternion.Identity()
   return e
 }
-/** his face's own frame from the eye table: which way it looks (out of the sockets) */
-function facing(eyes: Eyes): Vector3 {
+/** his face's own frame from the eye table: which way it looks (out of the sockets) and its up */
+function frameOf(eyes: Eyes): { fwd: Vector3; up: Vector3 } {
   const up = Vector3.normalize(Vector3.subtract(eyes.up, eyes.head))
   const side = Vector3.normalize(Vector3.subtract(eyes.P, eyes.N))
   let fwd = Vector3.normalize(Vector3.cross(up, side))
   const mid = Vector3.lerp(eyes.P, eyes.N, 0.5)
   if (Vector3.dot(fwd, Vector3.subtract(mid, eyes.head)) < 0) fwd = Vector3.scale(fwd, -1)
-  return fwd
+  return { fwd, up }
 }
 /** the fire of his eyes this frame (`eyes` null: he is nowhere to be seen) */
 export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
@@ -75,11 +77,7 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     eyeFires = [0, 1].map(() => {
       const flames = engine.addEntity()
       Transform.create(flames, { position: Vector3.create(DESK.x, DESK.y - 40, DESK.z) })
-      return {
-        flames,
-        coal: billboard('eyecoal', Color3.create(1, 0.75, 0.55), 1.0, 1),
-        wall: billboard('pool', Color3.create(0.9, 0.3, 0.1), 0.8, 0.55)
-      }
+      return { flames, glow: billboard('pool', Color3.create(1, 0.42, 0.12), 1, 0.85), glowKey: '' }
     })
   }
   const lv = eyeFireLevel()
@@ -95,31 +93,37 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
   const on = !!eyes && (lv >= 1 || flare)
   for (const f of eyeFires) emitterOn(f.flames, on)
   if (!eyes || lv < 0) {
-    for (const f of eyeFires) {
-      park(f.coal)
-      park(f.wall)
-    }
+    for (const f of eyeFires) park(f.glow)
     return
   }
-  const fwd = facing(eyes)
+  const { fwd, up } = frameOf(eyes)
+  // the embers and smoke that rise off his fire follow his eyes (they were fixed to his body, and stayed behind when
+  // his head moved)
+  const mid = Vector3.add(Vector3.lerp(eyes.P, eyes.N, 0.5), Vector3.scale(up, 0.6))
+  for (const e of eyeRisers()) {
+    const tr = Transform.getMutable(e)
+    tr.parent = undefined
+    tr.position = mid
+  }
   const L = LEVELS[flare ? Math.min(3, level + 1) : level]
   ;[eyes.P, eyes.N].forEach((eye, i) => {
     const f = eyeFires[i]
-    // the coal at the back of the socket, breathing; its glow on the socket's walls just in front of it
+    // the glow on the socket's walls, behind the ball, breathing; its colour follows his fire (a write on change)
     const breathe = 0.85 + 0.12 * Math.sin(fireT * 2.3 + i * 1.9) + 0.05 * Math.sin(fireT * 7.1 + i)
-    const back = Vector3.add(eye, Vector3.scale(fwd, -COAL_DEPTH))
-    const ct = Transform.getMutable(f.coal)
-    ct.position = back
-    const cs = L.coal * breathe
-    ct.scale = Vector3.create(cs, cs, 1)
-    const wt = Transform.getMutable(f.wall)
-    wt.position = Vector3.add(eye, Vector3.scale(fwd, -COAL_DEPTH + 0.12))
-    const ws = (0.95 + 0.25 * level) * breathe
-    wt.scale = Vector3.create(ws, ws, 1)
-    // the flames, born inside the socket, leaving upward (and a little out of it at the higher levels)
+    const gk = `${c.r},${c.g},${c.b},${L.gk}`
+    if (gk !== f.glowKey) {
+      f.glowKey = gk
+      paint(f.glow, TEX('pool'), Color3.create(c.r, c.g * 0.55, c.b * 0.35), 1.1 * L.gk, 0.85)
+    }
+    const gt = Transform.getMutable(f.glow)
+    gt.position = Vector3.add(eye, Vector3.scale(fwd, -GLOW_BACK))
+    const gs = L.glow * breathe
+    gt.scale = Vector3.create(gs, gs, 1)
+    // the flames: born behind and over the ball (all round it at the top), leaving up and out of the socket
     const ft = Transform.getMutable(f.flames)
-    ft.position = Vector3.add(eye, Vector3.add(Vector3.scale(fwd, -L.depth), Vector3.create(0, -0.08, 0)))
-    const dir = Vector3.normalize(Vector3.add(Vector3.create(0, 1, 0), Vector3.scale(fwd, Math.max(0.06, L.lean))))
+    const behind = L.round > 0 ? -0.2 : -0.15
+    ft.position = Vector3.add(eye, Vector3.add(Vector3.scale(fwd, behind), Vector3.scale(up, L.round > 0 ? 0.05 : BALL_R * 0.75)))
+    const dir = Vector3.normalize(Vector3.add(up, Vector3.scale(fwd, Math.max(0.06, L.lean))))
     ft.rotation = Quaternion.fromLookAt(ft.position, Vector3.add(ft.position, dir))
   })
 }

@@ -79,17 +79,22 @@ const park = (e: Entity) => {
 }
 
 // ───────────────────────── sounds ─────────────────────────
-export type Sfx = 'slam' | 'whoosh' | 'fire' | 'smoke' | 'laugh' | 'roar' | 'hurt' | 'pow' | 'crack' | 'tick' | 'heart' | 'win' | 'fired' | 'ding'
+export type Sfx = 'slam' | 'whoosh' | 'fire' | 'smoke' | 'laugh' | 'roar' | 'hurt' | 'pow' | 'crack' | 'tick' | 'heart' | 'win' | 'fired' | 'ding' | 'boom' | 'burst' | 'crash'
 const voices: Entity[] = []
 let voice = 0
-/** A sound at a place (spatial) or everywhere (`at` omitted). Six voices, used in turn. */
+/** A sound at a place (spatial) or everywhere (`at` omitted). Ten voices, used in turn. What the player must FEEL is
+ *  played everywhere at full volume (`felt`); only small ambience stays in the world. */
 export function sfx(name: Sfx, at?: Vector3, volume = 1, pitch = 1): void {
   sound(`assets/sounds/fight-${name}.ogg`, at, volume, pitch)
 }
 /** Any sound file of the scene through the same six voices (src/voice.ts plays the Boss's lines with it). */
+/** a blow felt: everywhere, full volume, never pitched above 1 (weight) */
+export function felt(name: Sfx, volume = 1, pitch = 1): void {
+  sfx(name, undefined, volume, Math.min(1, pitch))
+}
 export function sound(url: string, at?: Vector3, volume = 1, pitch = 1): void {
   if (!voices.length) {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       const e = engine.addEntity()
       Transform.create(e, { position: PARK })
       voices.push(e)
@@ -126,13 +131,16 @@ export function decal(kind: 'crack' | 'scorch', x: number, z: number, size: numb
 }
 
 // ───────────────────────── a slam's shockwave, a hit's flash ─────────────────────────
-type Pop = { e: Entity; t: number; len: number; from: number; to: number; kind: 'shock' | 'flash' }
+type Pop = { e: Entity; t: number; len: number; from: number; to: number; kind: 'shock' | 'flash' | 'crack' }
 const pops: Pop[] = []
-function popAt(kind: 'shock' | 'flash', at: Vector3, from: number, to: number, len: number): void {
+function popAt(kind: 'shock' | 'flash' | 'crack', at: Vector3, from: number, to: number, len: number): void {
   let p = pops.find((q) => q.kind === kind && q.t >= q.len)
   if (!p) {
-    const e = kind === 'shock' ? quad(TEX('shock'), Color3.create(1, 0.85, 0.65), 1.4, 1) : quad(TEX('impact'), Color3.create(1, 0.9, 0.7), 3, 1)
-    if (kind === 'flash') Billboard.create(e, { billboardMode: BillboardMode.BM_ALL })
+    const e =
+      kind === 'shock' ? quad(TEX('shock'), Color3.create(1, 0.85, 0.65), 1.4, 1)
+        : kind === 'crack' ? quad(TEX('cracklight'), Color3.create(1, 0.95, 0.85), 1.6, 1)
+          : quad(TEX('impact'), Color3.create(1, 0.9, 0.7), 3, 1)
+    if (kind !== 'shock') Billboard.create(e, { billboardMode: BillboardMode.BM_ALL })
     p = { e, t: 0, len, from, to, kind }
     pops.push(p)
   }
@@ -149,6 +157,10 @@ function popAt(kind: 'shock' | 'flash', at: Vector3, from: number, to: number, l
 export function shockwave(x: number, z: number, size: number): void {
   popAt('shock', Vector3.create(x, DESK.y + 0.12, z), size * 0.25, size, 0.5)
 }
+/** The white-hot crack of light bursting out of his temple when he is stomped, facing the camera. */
+export function crackLight(at: Vector3, size: number): void {
+  popAt('crack', at, size * 0.3, size, 0.4)
+}
 /** The white-hot star of a blow you land, facing the camera. */
 export function flash(at: Vector3, size: number): void {
   popAt('flash', at, size * 0.4, size, 0.22)
@@ -159,8 +171,8 @@ type Burst = { e: Entity; t: number }
 const bursts: Burst[] = []
 /** One puff of particles: 'embers' (a slam, the fire), 'chips' (bone off his skull or his knuckles), 'dust' (the desk). */
 export function burst(at: Vector3, kind: 'embers' | 'chips' | 'dust' | 'fire', size = 1): void {
-  if (bursts.length >= 6) {
-    // the oldest makes way: never more than six at once (the scene's particle budget)
+  if (bursts.length >= 10) {
+    // the oldest makes way: never more than ten at once (the scene's particle budget; a stomp lays nine)
     const old = bursts.shift()!
     dropEmitter(old.e)
     engine.removeEntity(old.e)
@@ -438,10 +450,11 @@ export function setupFightFx(): void {
   // (the flash and the dust ring made now, so their pictures are loaded before the first blow)
   popAt('flash', PARK, 0.001, 0.001, 0.01)
   popAt('shock', PARK, 0.001, 0.001, 0.01)
+  popAt('crack', PARK, 0.001, 0.001, 0.01)
   setupLift()
   // (and the marks' pool: a quad made in the middle of the fight draws a black square until its picture loads)
   while (decals.length < 18) decals.push({ e: quad(TEX('scorch'), Color3.Black(), 0, 0), left: 0, life: 1, tex: TEX('scorch'), color: Color3.Black(), glow: 0, shown: -1 })
-  for (const n of ['crack', 'pool', 'groove', 'firering', 'curtain', 'flow', 'flowcore', 'beam', 'impact']) park(quad(TEX(n), Color3.Black(), 0, 0))
+  for (const n of ['crack', 'pool', 'groove', 'firering', 'curtain', 'flow', 'flowcore', 'beam', 'impact', 'skullcrack', 'cracklight']) park(quad(TEX(n), Color3.Black(), 0, 0))
   engine.addSystem((dt) => {
     for (const p of pops) {
       if (p.t >= p.len) continue

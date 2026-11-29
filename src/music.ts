@@ -13,6 +13,12 @@ const FADE = 1.6 // seconds from one stretch to the next
 const players = {} as Record<Track, Entity>
 const volume: Record<Track, number> = { calm: 0, fight: 0, rage: 0 }
 let playing: Track | '' = ''
+/** a short duck of the music (a pound landing, a stomp, being hurt): to 45% for 0.35 s, eased back */
+let duckLeft = 0
+let duckK = 1
+export function duckMusic(secs = 0.35): void {
+  duckLeft = Math.max(duckLeft, secs)
+}
 
 function wanted(): Track | '' {
   const s = Fight.state as string
@@ -29,6 +35,12 @@ export function setupMusic(): void {
     players[k] = e
   }
   engine.addSystem((dt) => {
+    const wasDucked = duckLeft > 0
+    duckLeft = Math.max(0, duckLeft - dt)
+    duckK = duckLeft > 0 ? 0.45 + 0.55 * Math.max(0, 1 - duckLeft / 0.35) ** 2 : 1
+    if (duckLeft > 0 || wasDucked) for (const k of ['calm', 'fight', 'rage'] as Track[]) {
+      if (players[k] && volume[k] > 0) AudioSource.getMutable(players[k]).volume = volume[k] * duckK
+    }
     const want = wanted()
     if (want !== playing) {
       // a stretch starts from its beginning each time it comes in
@@ -43,7 +55,7 @@ export function setupMusic(): void {
       const next = v < target ? Math.min(target, v + step) : Math.max(target, v - step)
       volume[k] = next
       const a = AudioSource.getMutable(players[k])
-      a.volume = next
+      a.volume = next * duckK
       a.loop = true
       a.global = true
       if (next === 0 && k !== playing) a.playing = false

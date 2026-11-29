@@ -71,6 +71,22 @@ domain (CC0, checked on each sound's own page on 28 Nov 2026), so no credit is r
 - "Wooden Ship Break" by Kodack: https://freesound.org/people/Kodack/sounds/257752/
 - A footstep from "100 CC0 SFX #2" by rubberduck: https://opengameart.org/content/100-cc0-sfx-2 (CC0).
 
+The main blows come from eight sounds chosen by ear on **Pixabay** (https://pixabay.com/sound-effects/), used under
+the [Pixabay Content License](https://pixabay.com/service/license-summary/) (free to use, no attribution required; it
+is NOT an open-source licence and the files may not be redistributed on their own: they are part of this game only):
+
+- "Flame thrower" by dennish18 (Pixabay id 128555): `fight-fire.ogg`
+- "Swish Swoosh Woosh SFX 27" by StereoGenic Studio (id 357164): `fight-whoosh.ogg`
+- "Explosion FX" by SoundReality (id 343683): `fight-burst.ogg`, `fight-boom.ogg`
+- "Bone breaking effect" by DRAGON-STUDIO (id 393836): `fight-crack.ogg`
+- "hugecrack" by freesound_community (id 86690): `fight-pow.ogg`
+- "umph" by freesound_community (id 47201): `fight-hurt.ogg`
+- "Hard heavy impact" by DRAGON-STUDIO (id 515256): `fight-slam.ogg`, `fight-boom.ogg`, `fight-pow.ogg`, `fight-hurt.ogg`
+- "Car crash sound effect" by DRAGON-STUDIO (id 376874): `fight-crash.ogg`
+
+The Freesound recordings above remain in the other cues (roar, smoke, tick, heart, win, fired, ding, rumble, glass,
+paper, gong).
+
 `fight-laugh.ogg` is the Boss's spoken laugh (below).
 
 ## The Boss's voice (`assets/sounds/voice-*.ogg`)

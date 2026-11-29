@@ -169,7 +169,7 @@ function ClockColumn() {
   const dh = CLOCK.h * CK * S
   const X = V.W - 40 * S - dw + V.shakeX
   const Y = colTop() + V.shakeY
-  const secs = Math.max(0, Math.ceil(F.clock))
+  const secs = Math.max(0, Math.ceil((F.clock * 300) / Math.max(1, F.clockMax)))
   const gone = 300 - secs
   const label = secs <= 0 ? '12:00' : `11:${55 + Math.floor(gone / 60)}:${gone % 60 < 10 ? '0' : ''}${gone % 60}`
   const cell = CLOCK.cells[V.hand]
@@ -190,6 +190,20 @@ function ClockColumn() {
       {[0, 1, 2].map((i) => {
         const f = V.heart[i]
         const lit = i < F.hearts
+        const fly = V.heartFly[i]
+        if (fly >= 0) {
+          // (the lost heart: out of the row to the middle of the screen, three times as large, then it breaks and falls)
+          const k = Math.min(1, fly / 0.25)
+          const e = k * k * (3 - 2 * k)
+          const size = hs * (1 + 2 * e)
+          const x0 = X + dw - 14 * S - (3 - i) * hs
+          const y0 = Y + dh + 30 * S
+          const x = x0 + (V.W / 2 - size / 2 - x0) * e
+          // (it hangs there while the cracks spread, then the glass gives and the shards drop with weight)
+          const fall = fly > 0.68 ? (fly - 0.68) * (fly - 0.68) * 2600 * S : 0
+          const y = y0 + (V.H * 0.38 - size / 2 - y0) * e + fall
+          return <Sprite key={'h' + i} src={TEX.hearts} crop={[(f % 3) * 160, Math.floor(f / 3) * 160, 160, 160]} x={x} y={y} w={size} h={size} opacity={A * (fly < 0.93 ? 1 : Math.max(0, (1 - fly) / 0.07))} />
+        }
         return (
           <Sprite
             key={'h' + i}
@@ -320,9 +334,30 @@ function Overlays() {
       <Sprite src={TEX.bar} crop={[ht[0], ht[1], ht[2], ht[3]]} x={0} y={V.H - heatH} w={V.W} h={heatH} opacity={k * Math.min(1, V.warnGlow + V.hurt * 0.7)} />
       <Sprite src={TEX.bar} crop={[ht[0], ht[1], ht[2], ht[3]]} x={0} y={V.H - heatH * 1.2} w={V.W} h={heatH * 1.2} color={tint(1, 0.35, 0.3)} opacity={k * V.midnightGlow} />
       <Sprite src={TEX.soot} crop={[0, 0, 1024, 576]} {...full} opacity={Math.min(1, V.soot)} />
+      {/* the impact frame: a hit taken sets the screen's edge on fire, flames eating in from the side the blow came
+          from with a hot rim and embers (assets/ui/hurt-burn*.png, tools/make_vfx.py, four frames flickering), lower
+          along the bottom; they lick in fast and fall back */}
+      {burnEdges(k)}
       <Sprite src={TEX.veins} crop={[0, 0, 1024, 576]} {...full} opacity={k * Math.min(1, V.veins)} />
     </UiEntity>
   )
+}
+
+function burnEdges(k: number) {
+  if (V.flare < 0.01) return null
+  const p = 1 - V.flare // 0 when the blow lands .. 1 when it is over
+  const reach = Math.sin(Math.min(1, p * 2.2 + 0.25) * Math.PI * 0.5) * (1 - Math.max(0, p - 0.55) / 0.45 * 0.7)
+  const f = Math.floor(V.t * 14) % 4
+  const a = k * Math.min(1, V.flare * 2.5)
+  const items: any[] = []
+  const bh = V.H * (0.16 + 0.22 * reach)
+  items.push(<Sprite key="bb" src={TEX.burn} crop={[0, f * 256, 1024, 256]} x={0} y={V.H - bh} w={V.W} h={bh} opacity={a * (V.flareSide === 'bottom' ? 1 : 0.6)} />)
+  if (V.flareSide !== 'bottom') {
+    const sw = V.W * (0.12 + 0.2 * reach)
+    const left = V.flareSide === 'left'
+    items.push(<Sprite key="bs" src={TEX.burnSide} crop={left ? [f * 256, 0, 256, 1024] : [f * 256 + 256, 0, -256, 1024]} x={left ? 0 : V.W - sw} y={0} w={sw} h={V.H} opacity={a} />)
+  }
+  return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
 }
 
 function Letterbox() {

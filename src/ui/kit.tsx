@@ -14,6 +14,8 @@ export const TEX = {
   sigils: 'assets/ui/sigils.png',
   soot: 'assets/ui/hurt-soot.png',
   veins: 'assets/ui/hurt-veins.png',
+  burn: 'assets/ui/hurt-burn.png',
+  burnSide: 'assets/ui/hurt-burn-side.png',
   smoke: 'assets/ui/smoke-wide.png'
 }
 const SIZE: Record<string, [number, number]> = {
@@ -26,6 +28,8 @@ const SIZE: Record<string, [number, number]> = {
   [TEX.sigils]: [640, 320],
   [TEX.soot]: [1024, 576],
   [TEX.veins]: [1024, 576],
+  [TEX.burn]: [1024, 1024],
+  [TEX.burnSide]: [1024, 1024],
   [TEX.smoke]: [512, 192]
 }
 
