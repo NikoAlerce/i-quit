@@ -153,5 +153,14 @@ export function amDriver(): boolean {
   if (!isStateSyncronized() && since < 5) return false
   const all = roster()
   if (!all.length) return true
+  // (30 Nov: whoever is driving KEEPS driving while present. A newcomer with a lower address used to take the fight
+  // over from its lobby, and the Boss's attacks stopped for the player already fighting)
+  try {
+    const cur = (fight().driver || '').toLowerCase()
+    if (cur === me) return true
+    if (cur && all.some((m) => m.address === cur)) return false
+  } catch (e) {
+    // (the shared state is not there yet: the lowest address, as before)
+  }
   return all[0].address === me
 }
