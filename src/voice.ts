@@ -14,14 +14,17 @@ import { DESK } from './office'
 import { sfx, Sfx } from './fightFx'
 
 export const VOICE = {
-  // (the story is the Firm's: nobody leaves it. 'intro' ("...before midnight") no longer fits and is never played)
-  nobody: { line: 'Nobody quits.', file: true, secs: 2.4 },
-  firm: { line: 'Nobody leaves the Firm.', file: true, secs: 4.1 },
+  // (the story is the raise's: you ask for one, he denies it, you make him sign before payroll closes at midnight.
+  // The old lines about quitting, leaving the Firm and the family (voice-quit, -nobody, -firm, -midnight, -you-quit,
+  // -you-out, -intro, -death) are never played)
+  nobodyraise: { line: 'Nobody gets a raise.', file: true, secs: 4.3 },
+  araise: { line: 'A... RAISE?!', file: true, secs: 3.7 },
+  takeit: { line: 'FINE... TAKE IT! TAKE YOUR RAISE!', file: true, secs: 5.8 },
+  payrollclosed: { line: 'Payroll is closed.', file: true, secs: 3.9 },
   // the player's own voice (plain, played the same way): said under the player's captions
   'you-raise': { line: 'Boss... I want a raise.', file: true, secs: 4.5, who: 'you' },
-  'you-quit': { line: 'Then... I QUIT!', file: true, secs: 3.1, who: 'you' },
-  'you-out': { line: "I'm out.", file: true, secs: 2.6, who: 'you' },
-  quit: { line: 'You... QUIT?!', file: true, secs: 2.7 },
+  'you-insist': { line: 'I said... I WANT A RAISE!', file: true, secs: 4.3, who: 'you' },
+  'you-win': { line: 'YES! I GOT THE RAISE!', file: true, secs: 4.0, who: 'you' },
   laugh: { line: 'Mwahahaha!', file: true, secs: 7.0 },
   denied: { line: 'DENIED.', file: true, secs: 2.15 },
   backtowork: { line: 'Back to work.', file: true, secs: 2.15 },
@@ -34,19 +37,16 @@ export const VOICE = {
   skull: { line: 'My skull!', file: true, secs: 3.7 },
   regret: { line: 'You will regret that.', file: true, secs: 3.5 },
   named: { line: '{name}, you are FIRED.', file: true, secs: 4.3 },
-  midnight: { line: 'Welcome to the family... forever.', file: true, secs: 6.1 },
-  death: { line: 'It was... just business...', file: true, secs: 5.6 },
   // not recorded yet and never called (they wait for their recordings): overtime, company, cleanout, wheeze, roar
   // not recorded yet: the subtitle, and the nearest fight cue
   overtime: { line: 'Overtime starts NOW.', file: false, secs: 2.5, cue: 'roar' },
-  company: { line: 'I AM the Firm!', file: false, secs: 2.5, cue: 'roar' },
   cleanout: { line: 'Clean out your desk.', file: false, secs: 2.5, cue: 'laugh' },
   wheeze: { line: '', file: false, secs: 2, cue: 'smoke' },
   roar: { line: '', file: false, secs: 2, cue: 'roar' }
 } as Record<string, { line: string; file: boolean; secs: number; cue?: Sfx; who?: 'him' | 'you' }>
 export type VoiceId =
-  | 'nobody' | 'firm' | 'you-raise' | 'you-quit' | 'you-out' | 'quit' | 'laugh' | 'denied' | 'backtowork' | 'pay' | 'deadline' | 'paperwork' | 'fired' | 'smokebreak' | 'insolent'
-  | 'skull' | 'regret' | 'named' | 'overtime' | 'company' | 'cleanout' | 'midnight' | 'death' | 'wheeze' | 'roar'
+  | 'nobodyraise' | 'araise' | 'takeit' | 'payrollclosed' | 'you-raise' | 'you-insist' | 'you-win' | 'laugh' | 'denied' | 'backtowork' | 'pay' | 'deadline'
+  | 'paperwork' | 'fired' | 'smokebreak' | 'insolent' | 'skull' | 'regret' | 'named' | 'overtime' | 'cleanout' | 'wheeze' | 'roar'
 
 /** where the subtitle goes (bossFight.ts hands over its banner) */
 let show: (text: string, secs: number, who: 'him' | 'you') => void = () => {}

@@ -1,15 +1,15 @@
-# I QUIT!
+# I WANT A RAISE!
 
 A boss fight for Decentraland (SDK7), alone or with up to four players, made for the game jam **Game Over 2026: The
-Final Boss Fight** (24-30 Nov 2026). Play it in the World **iquit.dcl.eth**
-(https://decentraland.org/play/?realm=iquit.dcl.eth).
+Final Boss Fight** (24-30 Nov 2026). Play it in the World **iwantaraise.dcl.eth**
+(https://decentraland.org/play/?realm=iwantaraise.dcl.eth).
 
 You are a tiny employee standing on a giant office desk at night. You came to ask for a raise; the Boss, a skeleton in
-a pinstripe suit, laughed, so you quit. But nobody leaves the Firm: the only way out is the elevator behind him, and it
-locks at midnight. Dodge what he throws (cigar stubs, his coffee mug, his pens, his fists, his arm, the beams of his
-eyes, a breath of fire), throw the stub that burns blue back at his head, make him lose his temper, and when he
-collapses in a tantrum climb his arm and stomp his skull: six stomps, two in each of three phases, before the clock
-reaches 12:00. After a loss the next night is a little easier.
+a pinstripe suit, laughed. Payroll closes at midnight: make him sign before it does. Dodge what he throws (cigar stubs,
+his coffee mug, his pens, his fists, his arm, the beams of his eyes, a breath of fire), throw the stub that burns blue
+back at his head, make him lose his temper, and when he collapses in a tantrum climb his arm and stomp his skull: six
+stomps, two in each of three phases, before the clock reaches 12:00. Win and you get the raise, in cash, raining on the
+desk. Lose and it is back to work; the next night is a little easier.
 
 ## Controls
 

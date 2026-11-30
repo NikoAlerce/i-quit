@@ -52,6 +52,11 @@ LINES = {
     'roar': ('A furious wordless monster roar, long, from the chest', 'RRRAAAAAAAAAAAAARGH!'),
     # (cut from the kept take of 'intro' at its pause: ffmpeg -i intro.wav -t 2.36 ..., no request made)
     'nobody': ('Low, a threat that needs no volume', 'Nobody quits.'),
+    # (the raise story, 30 Nov)
+    'araise': ('Disbelief turning into rage, the last word a shout', 'A... RAISE?!'),
+    'nobodyraise': ('Low, a mob boss stating a law, a threat that needs no volume', 'Nobody gets a raise.'),
+    'takeit': ('Beaten, furious, giving up, the last words spat out', 'FINE! Take it... take your raise!'),
+    'payrollclosed': ('Smug, final, enjoying it', 'Payroll is closed.'),
     'named': ('A sentence passed by a judge, final', 'You... are FIRED.'),
 }
 
@@ -63,6 +68,8 @@ YOU_VOICE = os.environ.get('YOU_VOICE', 'Puck')
 LINES.update({
     'you-raise': ('Nervous, clearing the throat, then firm', 'Boss... I want a raise.'),
     'you-quit': ('Hurt, then defiant, the last two words loud and clear', 'Then... I QUIT!'),
+    'you-insist': ('Angry now, standing firm, the last four words loud and clear', 'I said... I WANT A RAISE!'),
+    'you-win': ('Overjoyed, shouting, laughing with relief', 'YES! I got the raise!'),
     'you-out': ('Out of breath, relieved, a small laugh', "I'm out."),
 })
 HUMAN = ('[0:a]{pre}aformat=sample_fmts=fltp:sample_rates=48000,highpass=f=90,'

@@ -107,6 +107,8 @@ paper, gong).
 - The office set (`assets/models/set-*.glb`): desk, lamp, telephone, ashtray and cigar, pen, nameplate, mug, papers,
   elevator and window, modelled, shaded and light-baked by `tools/blender/build_set.py` with no outside models or
   textures.
+- The banknotes and coins of the ending (`assets/textures/bill*.png`, `coin.png`): an original design drawn by code in
+  `tools/make_bill.py`; not a reproduction of any real currency.
 - The cover art (`images/scene-thumbnail.png`): the Boss's own model relit and rendered in Blender by
   `tools/blender/build_poster.py`.
 - The Boss's eye fire (flames inside his model, `assets/textures/eyefire-atlas.png`), breath of fire, smoke, sparks, warnings and marks on the desk (`assets/textures/fire-sheet.png`,

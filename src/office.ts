@@ -259,13 +259,17 @@ export function setupOffice() {
     // the node modifiers on him, written when something changes: the cigar in his hand (its lit end repainted as an
     // ember coal, three heats: tools/make_cigar_coal.py) and, for a few frames after a blow, his whole body white-hot
     const eyeKey = `${eyeShown},${eyeFire.r},${eyeFire.g},${eyeFire.b}`
-    if (flashWant !== flashShown || cigarStep !== cigarShown || skullShown !== skullWant || eyeKey !== eyeShownKey) {
+    const cigarKey = cigarGone ? 3 : cigarStep
+    if (flashWant !== flashShown || cigarKey !== cigarShown || skullShown !== skullWant || eyeKey !== eyeShownKey) {
       flashShown = flashWant
-      cigarShown = cigarStep
+      cigarShown = cigarKey
       skullShown = skullWant
       eyeShownKey = eyeKey
       const t = Material.Texture.Common({ src: `assets/textures/cigar-held-${cigarStep}.png` })
-      const cigar = { path: 'Boss/cigarHeld', material: { material: { $case: 'pbr' as const, pbr: { texture: t, emissiveTexture: t, albedoColor: Color4.create(0, 0, 0, 1), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 1, roughness: 0.3, castShadows: false } } } }
+      const cigar = cigarGone
+        // (the payout: his hand throws money, the cigar in it drawn fully see-through)
+        ? { path: 'Boss/cigarHeld', material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(0, 0, 0, 0), emissiveIntensity: 0, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } } }
+        : { path: 'Boss/cigarHeld', material: { material: { $case: 'pbr' as const, pbr: { texture: t, emissiveTexture: t, albedoColor: Color4.create(0, 0, 0, 1), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 1, roughness: 0.3, castShadows: false } } } }
       const hot = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(1, 0.93, 0.8, 1), emissiveColor: Color3.create(1, 0.85, 0.6), emissiveIntensity: 6, roughness: 1 } } } }
       // (and the skull's damage state: its own picture swapped on the node 'skull')
       const skull = skullShown > 0 ? [{ path: 'Boss/skull', ...skullMaterial(skullShown) }] : []
@@ -334,6 +338,11 @@ let flashShown = false
 const HOT_PARTS = ['Boss/bones', 'Boss/cigarHeld', 'Boss/cuffs', 'Boss/eyeballs', 'Boss/pharynx', 'Boss/skull', 'Boss/suit', 'Boss/throat', 'Boss/weave']
 let cigarStep = 0
 let cigarShown = -1
+let cigarGone = false
+/** the cigar in his hand not drawn (the win's payout: he flicks money, not stubs); false again for a new night */
+export function hideHeldCigar(gone: boolean): void {
+  cigarGone = gone
+}
 /** how hot the coal of the cigar in his hand is: 0 between draws .. 2 on a draw (src/bossFx.ts runCigar) */
 export function setCigarHeat(step: number): void {
   cigarStep = Math.max(0, Math.min(2, Math.round(step)))

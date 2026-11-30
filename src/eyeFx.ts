@@ -27,8 +27,9 @@ const LEVELS = [
   // per level: particles a second, size from, size to, life, rise, lean out of the socket, how far round the ball they
   // are born (0 over its top only .. 1 all round), the glow's size and strength
   { rate: 0, s0: 0, s1: 0, life: 0.5, rise: 0, lean: 0, round: 0, glow: 1.2, gk: 0.55 },
-  { rate: 14, s0: 0.35, s1: 0.65, life: 0.45, rise: 2.0, lean: 0.25, round: 0, glow: 1.45, gk: 0.75 },
-  { rate: 22, s0: 0.6, s1: 1.1, life: 0.6, rise: 3.0, lean: 0.45, round: 0.4, glow: 1.7, gk: 0.9 },
+  // (1 and 2 bigger than they were: from the fight's camera the small flame of phase 1 did not read at all)
+  { rate: 20, s0: 0.55, s1: 0.95, life: 0.5, rise: 2.4, lean: 0.3, round: 0, glow: 1.55, gk: 0.9 },
+  { rate: 26, s0: 0.75, s1: 1.35, life: 0.65, rise: 3.4, lean: 0.5, round: 0.4, glow: 1.8, gk: 1 },
   { rate: 32, s0: 0.9, s1: 1.9, life: 0.8, rise: 4.8, lean: 0.7, round: 1, glow: 2.1, gk: 1 }
 ]
 /** the eyeball's radius (metres, the Boss at 20 times a man) and how far behind its middle the glow sits */

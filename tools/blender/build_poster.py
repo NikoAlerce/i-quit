@@ -47,6 +47,11 @@ try:
 except ImportError:
     bpy = None
 
+# the lettering (the game is "I WANT A RAISE!" since 30 Nov 2026): the title's lines, and the tagline
+TITLE_LINES = os.environ.get('TITLE', 'I WANT|A RAISE!').split('|')
+TAGLINE = os.environ.get('TAGLINE', 'PAYROLL CLOSES AT MIDNIGHT.')
+SUBTITLE = os.environ.get('SUBTITLE', 'FINAL BOSS')
+
 
 def atlas_meta():
     s = open(ATLAS_TS, encoding='utf-8').read()
@@ -119,16 +124,32 @@ def compose():
         bb = img.getchannel('A').point(lambda v: 255 if v > 8 else 0).getbbox()
         return img.crop(bb)
 
-    title = trim(load('title.png'))
+    # the title's lines stacked and centred (rendered at one scale: their cap heights match), a line gap between
+    lines = [load('title-%d.png' % i) for i in range(len(TITLE_LINES))]
+    rows = []
+    for im in lines:
+        a = im.getchannel('A').point(lambda v: 255 if v > 8 else 0)
+        bb = a.getbbox()
+        rows.append(im.crop((bb[0], 0, bb[2], im.size[1])))   # (full height kept: the baselines line up)
+    lead = int(rows[0].size[1] * float(os.environ.get('TITLE_LEAD', 0.62)))
+    Wt = max(r.size[0] for r in rows)
+    block = Image.new('RGBA', (Wt, lead * (len(rows) - 1) + rows[-1].size[1]), (0, 0, 0, 0))
+    for i, r in enumerate(rows):
+        block.alpha_composite(r, ((Wt - r.size[0]) // 2, i * lead))
+    title = trim(block)
     tag = trim(load('tagline.png'))
 
-    def place(art, layer, cx, cy, width, glow=0.85, glow_r=0.08, heat=0.0):
+    def place(art, layer, cx, cy, width, glow=0.85, glow_r=0.08, heat=0.0, band=0.0, tilt=0.0, shadow=0.0):
         """the lettering scaled to `width` px, centred at (cx, cy) (fractions of the picture), over a soft dark halo
-        so it reads over anything; `heat` adds a faint fire-orange glow behind it"""
+        so it reads over anything; `heat` adds a fire-orange glow behind it, `tilt` turns it (degrees, counter-
+        clockwise), `shadow` drops a dark shadow down and right"""
         W, H = art.size
         w = int(width)
         h = int(layer.size[1] * w / layer.size[0])
         L = layer.resize((w, h), Image.LANCZOS)
+        if tilt:
+            L = L.rotate(tilt, resample=Image.BICUBIC, expand=True)
+            w, h = L.size
         x, y = int(cx * W - w / 2), int(cy * H - h / 2)
         A = Image.new('L', (W, H), 0)
         A.paste(L.getchannel('A'), (x, y))
@@ -137,6 +158,16 @@ def compose():
         base = lin(art)
         ha = lin(halo)[..., None] * glow
         base[..., :3] *= (1 - ha)
+        if shadow:
+            S = Image.new('L', (W, H), 0)
+            S.paste(L.getchannel('A'), (x + max(2, h // 40), y + max(3, h // 22)))
+            S = S.filter(ImageFilter.GaussianBlur(max(2, h // 45)))
+            base[..., :3] *= (1 - lin(S)[..., None] * shadow)
+        if band:   # a soft dark band behind the whole block, so what lies under the gaps between words sinks
+            B = Image.new('L', (W, H), 0)
+            B.paste(255, (x - h // 6, y - h // 10, x + w + h // 6, y + h + h // 10))
+            B = B.filter(ImageFilter.GaussianBlur(h // 6))
+            base[..., :3] *= (1 - lin(B)[..., None] * band)
         if heat:
             hot = lin(A.filter(ImageFilter.GaussianBlur(r * 2.2)))[..., None]
             base[..., :3] += hot * heat * np.array([1.0, 0.36, 0.08])
@@ -146,24 +177,82 @@ def compose():
         out = base[..., :3] * (1 - t[..., 3:4]) + t[..., :3] * t[..., 3:4]
         return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)).convert('RGBA')
 
-    def finish(img):
+    def finish(img, grain=0.012):
         """film grain and a vignette: the last touch of a printed poster"""
         a = lin(img)[..., :3]
         H, W = a.shape[:2]
         yy, xx = np.mgrid[0:H, 0:W]
         d = np.hypot((xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2))
         a *= (1 - 0.35 * np.clip(d - 0.55, 0, 1) ** 1.5)[..., None]
-        g = np.random.default_rng(7).normal(0, 0.012, (H, W, 1))
+        g = np.random.default_rng(7).normal(0, grain, (H, W, 1))
         a = np.clip(a + g * (0.3 + a), 0, 1)
         return Image.fromarray((a * 255 + 0.5).astype(np.uint8))
+
+    def vibe(img):
+        """key-art punch on the master: banknotes in the air (pass-bills.png), a gold glow behind his skull where
+        the ground is black, sparks rising off the eye fire and the cigar, a colour grade (deep green-black shadows,
+        warm highlights) and a little more contrast. VIBE=0 leaves the master as it is."""
+        if os.environ.get('VIBE', '1') == '0':
+            return img
+        import cv2
+        a = lin(img)[..., :3]
+        H, W = a.shape[:2]
+        M = json.load(open(os.path.join(OUTD, 'marks.json')))
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        lum = a.mean(-1, keepdims=True)
+        # the gold glow behind the skull (only where the ground is dark: it sits behind him)
+        ex = (M['eyes'][0][0] + M['eyes'][1][0]) / 2
+        ey = (M['eyes'][0][1] + M['eyes'][1][1]) / 2 - 40
+        d = np.hypot((xx - ex) / 1.0, (yy - ey) / 1.15)[..., None]
+        halo = np.exp(-(d / (W * 0.13)) ** 2) * float(os.environ.get('GOLD', 0.35))
+        dark = np.clip((0.22 - lum) / 0.22, 0, 1)
+        a = a + halo * dark * np.array([1.0, 0.55, 0.16], np.float32)
+        # banknotes
+        if os.environ.get('VIBE_BILLS', '1') != '0' and os.path.exists(os.path.join(OUTD, 'pass-bills.png')):
+            b = lin(Image.open(os.path.join(OUTD, 'pass-bills.png')).convert('RGBA'))
+            a = a * (1 - b[..., 3:4]) + b[..., :3] * b[..., 3:4]
+        # sparks: embers lifting off the flames' tips and the cigar's coal, short streaks, a glow
+        rng = np.random.default_rng(5)
+        sp = Image.new('L', (W, H), 0)
+        from PIL import ImageDraw
+        dr = ImageDraw.Draw(sp)
+        reg = a[int(H * 0.45):, :int(W * 0.55)].max(-1)
+        cy0, cx0 = np.unravel_index(np.argmax(reg), reg.shape)
+        coal = (cx0, cy0 + int(H * 0.45))
+        sources = [(r[0], r[1] - 60, 70, 1.0) for r in M['roots']] + [(coal[0], coal[1] - 10, 25, 0.6)]
+        for sx, sy, n, s in sources:
+            for _ in range(int(n * float(os.environ.get('SPARKS', 1.0)))):
+                t = rng.uniform(0, 1) ** 1.4
+                x = sx + rng.normal(0, 18 + 140 * t) * s + 60 * t * s
+                y = sy - t * rng.uniform(150, 420) * s
+                L_ = rng.uniform(3, 12) * (1 - 0.5 * t)
+                ang = rng.uniform(-0.5, 0.5)
+                bright = int(255 * (1 - t) ** 0.7 * rng.uniform(0.4, 1.0))
+                dr.line([(x, y), (x + L_ * np.sin(ang), y + L_ * np.cos(ang))], fill=bright, width=max(1, W // 900))
+        spa = lin(sp)[..., None]
+        spg = cv2.GaussianBlur(spa, (0, 0), 3)[..., None] * 1.6
+        a = 1 - (1 - a) * (1 - np.clip((spa + spg) * np.array([1.0, 0.55, 0.15], np.float32), 0, 1))
+        # grade: shadows toward a deep green-black, highlights warm, a gentle S-curve
+        lum = a.mean(-1, keepdims=True)
+        a = a + (1 - lum) ** 6 * np.array([-0.004, 0.012, 0.006], np.float32) * float(os.environ.get('GREEN', 1.0))
+        a = a * (1 + lum * np.array([0.05, 0.01, -0.04], np.float32))
+        a = np.clip(a, 0, 1)
+        a = a + (a - a * a * (3 - 2 * a)) * -float(os.environ.get('CONTRAST', 0.35))
+        return Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).convert('RGBA')
 
     os.makedirs(os.path.join(ROOT, 'design'), exist_ok=True)
     L = json.load(open(os.path.join(OUTD, 'layout.json'))) if os.path.exists(os.path.join(OUTD, 'layout.json')) else {}
 
-    wide = load('wide.png')
+    sub = trim(load('subtitle.png')) if os.path.exists(os.path.join(OUTD, 'subtitle.png')) else None
+    TT = float(os.environ.get('TITLE_TILT', 4.0))   # the title's slant: energy, not a tidy caption
+    T_KW = dict(heat=0.28, shadow=0.75, tilt=TT)
+
+    wide = vibe(load('wide.png'))
     finish(wide).save(os.path.join(ROOT, 'design', 'poster-clean.png'))
-    lw = L.get('wide', {'title': [0.255, 0.39, 0.43], 'tag': [0.255, 0.565, 0.31]})
-    p = place(wide, title, lw['title'][0], lw['title'][1], lw['title'][2] * wide.size[0], heat=0.10)
+    lw = L.get('wide', {'title': [0.255, 0.35, 0.42], 'sub': [0.255, 0.555, 0.20], 'tag': [0.255, 0.635, 0.27]})
+    p = place(wide, title, lw['title'][0], lw['title'][1], lw['title'][2] * wide.size[0], **T_KW)
+    if sub is not None:
+        p = place(p, sub, lw['sub'][0], lw['sub'][1], lw['sub'][2] * wide.size[0], glow=0.8, glow_r=0.3, heat=0.15)
     p = place(p, tag, lw['tag'][0], lw['tag'][1], lw['tag'][2] * wide.size[0], glow=0.7, glow_r=0.3)
     finish(p).save(os.path.join(ROOT, 'design', 'poster-wide.png'))
 
@@ -176,17 +265,21 @@ def compose():
         y0 = min(max(top * H, 0), H - h)
         return img.crop((int(x0), int(y0), int(x0 + w), int(y0 + h))).resize(size, Image.LANCZOS)
 
-    ci = L.get('itch_crop', [0.60, 0.0, 1340])
+    ci = L.get('itch_crop', [0.64, 0.0, 1340])
     itch = recrop(wide, ci[0], ci[1], ci[2], (630, 500))
-    li = L.get('itch', {'title': [0.5, 0.86, 0.86]})
-    p = place(itch, title, li['title'][0], li['title'][1], li['title'][2] * itch.size[0], heat=0.10)
+    li = L.get('itch', {'title': [0.64, 0.74, 0.60], 'sub': [0.64, 0.925, 0.36]})
+    p = place(itch, title, li['title'][0], li['title'][1], li['title'][2] * itch.size[0], glow=0.96, glow_r=0.16, band=0.55, **T_KW)
+    if sub is not None:
+        p = place(p, sub, li['sub'][0], li['sub'][1], li['sub'][2] * itch.size[0], glow=0.9, glow_r=0.3, heat=0.15)
     finish(p).save(os.path.join(ROOT, 'design', 'cover-itch.png'))
 
-    ct = L.get('thumb_crop', [0.60, 0.03, 1600])
+    ct = L.get('thumb_crop', [0.64, 0.03, 1600])
     th = recrop(wide, ct[0], ct[1], ct[2], (1280, 720))
-    lt = L.get('thumb', {'title': [0.5, 0.845, 0.42]})
-    p = place(th, title, lt['title'][0], lt['title'][1], lt['title'][2] * th.size[0], heat=0.10)
-    p = finish(p)
+    lt = L.get('thumb', {'title': [0.585, 0.755, 0.36], 'sub': [0.585, 0.905, 0.20]})
+    p = place(th, title, lt['title'][0], lt['title'][1], lt['title'][2] * th.size[0], glow=0.96, glow_r=0.16, band=0.55, **T_KW)
+    if sub is not None:
+        p = place(p, sub, lt['sub'][0], lt['sub'][1], lt['sub'][2] * th.size[0], glow=0.9, glow_r=0.3, heat=0.15)
+    p = finish(p, grain=0.0)   # (no grain: the file stays under 1 MB as a full-colour PNG, no palette banding)
     path = os.path.join(ROOT, 'images', 'scene-thumbnail.png')
     p.save(path, optimize=True)
     if os.path.getsize(path) > 1000000:
@@ -384,13 +477,13 @@ def build_title():
     adv, kern = data['advance'], data['kern']
     cap = data['cap']
 
-    def word(text, name, depth, bevel, z0=0.0):
+    def word(text, name, depth, bevel, z0=0.0, track=0.0):
         pen = 0.0
         objs = []
         prev = None
         for ch in text:
             if ch == ' ':
-                pen += data['space'] / cap
+                pen += data['space'] / cap * ENV('WORD_SPACE', 1.5)   # (a wider gap: the words part at thumbnail size)
                 prev = None
                 continue
             if prev is not None:
@@ -411,7 +504,7 @@ def build_title():
             o = bpy.data.objects.new(name + ch, cu)
             col.objects.link(o)
             objs.append(o)
-            pen += adv[ch] / cap
+            pen += adv[ch] / cap + track
             prev = ch
         return objs, pen
 
@@ -440,10 +533,10 @@ def build_title():
     ce.inputs['Strength'].default_value = ENV('CARD', 1.6)
     cnt.links.new(ce.outputs[0], cout.inputs['Surface'])
 
-    def shoot(text, name, file, res_h):
+    def shoot(text, name, file, res_h, track=0.0):
         for o in list(bpy.data.objects):
             bpy.data.objects.remove(o, do_unlink=True)
-        objs, width = word(text, name, 0.09, 0.03 if len(text) < 10 else 0.022)
+        objs, width = word(text, name, 0.09, 0.03 if len(text) < 10 else 0.022, track=track)
         for o in objs:
             o.data.materials.append(m)
         # the camera: square on, a little from below like the poster's own lens
@@ -500,8 +593,11 @@ def build_title():
     scene.view_settings.look = 'AgX - Punchy'
     scene.render.image_settings.color_mode = 'RGBA'
 
-    shoot('I QUIT!', 'T', 'title.png', 700)
-    shoot('NOBODY LEAVES THE FIRM.', 'S', 'tagline.png', 220)
+    # the title, a line per picture (TITLE: lines split by '|'), all at one scale; the tagline
+    for i, line in enumerate(TITLE_LINES):
+        shoot(line, 'T%d' % i, 'title-%d.png' % i, 700)
+    shoot(TAGLINE, 'S', 'tagline.png', 220)
+    shoot(SUBTITLE, 'B', 'subtitle.png', 300, track=ENV('SUB_TRACK', 0.35))   # spaced capitals, a label
 
 
 def use_gpu():
@@ -1393,6 +1489,92 @@ json.dump({'eyes': [_px(EYE[s]) for s in 'PN'],
            'roots': [_px(bone_world('fire' + s) + Vector((0, 0, 0.016))) for s in 'PN'],
            'mouth': _px(MOUTH), 'nose': _px(FACE + Vector((0, 0, -0.035))), 'size': list(RES)},
           open(os.path.join(OUTD, 'marks.json'), 'w'))
+
+if PASS == 'bills':
+    # banknotes fluttering round him, lit by his fire and the lamp (the game's own bill picture, assets/textures/
+    # bill.png: its upper half the face of the note); the ones near the lens fall out of focus
+    # (softened first, in memory: its printed words must not be read, only the note's look)
+    _src = bpy.data.images.load(os.path.join(ROOT, 'assets', 'textures', 'bill.png'))
+    _px = np.array(_src.pixels[:], dtype=np.float32).reshape(_src.size[1], _src.size[0], 4)
+    for _ in range(int(ENV('BILL_SOFT', 45))):   # a box blur, a few passes
+        _px[1:-1, 1:-1, :3] = (_px[:-2, 1:-1, :3] + _px[2:, 1:-1, :3] + _px[1:-1, :-2, :3] + _px[1:-1, 2:, :3] + _px[1:-1, 1:-1, :3]) / 5
+    bimg = bpy.data.images.new('billsoft', _src.size[0], _src.size[1], alpha=True)
+    bimg.pixels = _px.ravel()
+    bm_ = bpy.data.materials.new('Bill')
+    bm_.use_nodes = True
+    bnt = bm_.node_tree
+    bb_ = bnt.nodes['Principled BSDF']
+    bt_ = bnt.nodes.new('ShaderNodeTexImage')
+    bt_.image = bimg
+    bnt.links.new(bt_.outputs['Color'], bb_.inputs['Base Color'])
+    bb_.inputs['Roughness'].default_value = 0.55
+    bb_.inputs['Subsurface Weight'].default_value = 0.0
+    bb_.inputs['Sheen Weight'].default_value = 0.3
+    rng_ = np.random.default_rng(int(ENV('BILL_SEED', 7)))
+    from bpy_extras.object_utils import world_to_camera_view as _w2c
+    face_px = _w2c(scene, cam, FACE)
+    placed = []
+    tries = 0
+    NB = int(ENV('BILLS', 20))
+    while len(placed) < NB and tries < 4000:
+        tries += 1
+        near = len(placed) < int(ENV('BILLS_NEAR', 0))
+        if near:   # a few right in front of the lens, at the frame's edges
+            p = CAM_LOC + (CAM_AIM - CAM_LOC).normalized() * rng_.uniform(0.22, 0.32) + Vector(
+                (rng_.uniform(-0.2, 0.2), 0, rng_.uniform(-0.1, 0.12)))
+        else:
+            p = Vector((rng_.uniform(-0.6, 0.6), rng_.uniform(-0.7, 0.0), rng_.uniform(1.1, 1.95)))
+        v = _w2c(scene, cam, p)
+        if not (0.02 < v.x < 0.98 and 0.02 < v.y < 0.98) or v.z < 0.1:
+            continue
+        if (v.x - face_px.x) ** 2 / 0.16 ** 2 + (v.y - face_px.y - 0.05) ** 2 / 0.3 ** 2 < 1:   # his head stays clear
+            continue
+        if v.x < 0.47 and 0.38 < v.y < 0.8 and not near:     # the wide poster's title
+            continue
+        if any((v.x - q.x) ** 2 + (v.y - q.y) ** 2 < 0.012 for q in placed):
+            continue
+        if (p - FACE).length < 0.25 and p.y > FACE.y - 0.05:
+            continue
+        placed.append(v)
+        me_ = bpy.data.meshes.new('bill')
+        W_, H_ = 0.156, 0.066
+        verts, faces, uvs = [], [], []
+        NX = 8
+        for i in range(NX + 1):
+            for j in range(2):
+                verts.append(((i / NX - 0.5) * W_, 0, (j - 0.5) * H_))
+        for i in range(NX):
+            faces.append((i * 2, (i + 1) * 2, (i + 1) * 2 + 1, i * 2 + 1))
+        me_.from_pydata(verts, [], faces)
+        uvl = me_.uv_layers.new()
+        for f in me_.polygons:
+            for li in f.loop_indices:
+                vi = me_.loops[li].vertex_index
+                i, j = divmod(vi, 2)
+                uvl.data[li].uv = (0.012 + i / NX * 0.976, 0.515 + j * 0.47)
+        o = bpy.data.objects.new('bill', me_)
+        col.objects.link(o)
+        o.location = p
+        _face = (CAM_LOC - p).to_track_quat('-Y', 'Z').to_euler()   # its face turned roughly to the lens, then tumbled
+        o.rotation_euler = (_face.x + rng_.uniform(-0.7, 0.7), _face.y + rng_.uniform(-0.9, 0.9), _face.z + rng_.uniform(-0.7, 0.7))
+        bend = o.modifiers.new('bend', 'SIMPLE_DEFORM')
+        bend.deform_method = 'BEND'
+        bend.deform_axis = 'Z'
+        bend.angle = rng_.uniform(-1.2, 1.2)
+        me_.materials.append(bm_)
+    print('BILLS', len(placed))
+    # lit by his fire more than by the moon: the cold rims down, a warm glow round his head
+    for L_ in bpy.data.lights:
+        if L_.color[2] > L_.color[0]:
+            L_.energy *= 0.25
+    light('POINT', FACE + Vector((0, -0.12, 0.05)), 25.0 * ENV('BILL_WARM', 1.0), (1.0, 0.5, 0.15), 0.08, name='billWarm')
+    cam.data.dof.aperture_fstop = ENV('BILL_FSTOP', 2.4)
+    for o in bpy.data.objects:
+        if o.type == 'MESH' and o.name.split('.')[0] != 'bill':
+            o.is_holdout = True
+    ct.links.new(rl.outputs['Image'], co.inputs['Image'])
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = 'RGBA'
 
 if PASS in ('fire', 'smoke', 'mask'):
     # every surface cut out (it still hides what is behind it): only the pass's own volume, or mask colours, remain

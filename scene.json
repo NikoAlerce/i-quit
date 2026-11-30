@@ -2,8 +2,8 @@
   "ecs7": true,
   "runtimeVersion": "7",
   "display": {
-    "title": "I QUIT!",
-    "description": "You asked for a raise. He laughed. You quit. But nobody leaves the Firm: get past your Boss, a giant skeleton in a suit, before the elevator locks at midnight. A final boss fight on his desk, alone or with friends. Made for the jam Game Over 2026: The Final Boss Fight.",
+    "title": "I WANT A RAISE!",
+    "description": "You asked your Boss for a raise. He laughed. He is a giant skeleton in a suit, and payroll closes at midnight: make him sign before it does, and get paid. A final boss fight on his desk, alone or with friends. Made for the jam Game Over 2026: The Final Boss Fight.",
     "navmapThumbnail": "images/scene-thumbnail.png",
     "favicon": "favicon_asset"
   },
@@ -332,7 +332,7 @@
   "landscapeTerrain": false,
   "authoritativeMultiplayer": false,
   "worldConfiguration": {
-    "name": "iquit.dcl.eth",
+    "name": "iwantaraise.dcl.eth",
     "skyboxConfig": {
       "fixedTime": 0
     }

@@ -8,10 +8,10 @@ import { BLOWS, Fight, MAX_HEARTS } from '../bossFight'
 import { Device } from '../device'
 import { clean } from './kit'
 
-/** the name on the title card (the game has no name yet): change it here and only here */
-export const TITLE = 'I QUIT!'
-/** the result card's title: you got out of the Firm */
-export const WON_TITLE = "YOU'RE OUT."
+/** the name on the title card: change it here and only here */
+export const TITLE = 'I WANT A RAISE!'
+/** the result card's title: he signed */
+export const WON_TITLE = 'RAISE APPROVED!'
 /** the Boss's name over his life */
 export const BOSS_NAME = 'THE BOSS'
 
@@ -121,7 +121,7 @@ export const V = {
   screenA: 0,
   phaseNum: 1,
   firedWhy: '',
-  firedTitle: "YOU'RE FIRED.",
+  firedTitle: 'BACK TO WORK.',
   hudA: 0,
   // the six blows: a pip per blow, each flares when it breaks
   pip: [0, 0, 0, 0, 0, 0] as number[],
@@ -388,8 +388,10 @@ export function setupDrive() {
       } else if (F.result === 'fired') {
         V.screen = 'fired'
         V.screenT = 0
-        V.firedWhy = F.clock <= 0 ? 'WELCOME TO THE FAMILY. FOREVER.' : "NO HEARTS LEFT. IT'S JUST BUSINESS."
-        V.firedTitle = F.clock <= 0 ? 'THE ELEVATOR IS LOCKED.' : "YOU'RE FIRED."
+        // (his last shout ("..., you are FIRED.") does not stay under the card that says back to work)
+        V.line = null
+        V.firedWhy = F.clock <= 0 ? 'BACK TO WORK.' : 'NO HEARTS LEFT. NO RAISE.'
+        V.firedTitle = F.clock <= 0 ? 'PAYROLL IS CLOSED.' : 'BACK TO WORK.'
       }
     }
     prevResult = F.result

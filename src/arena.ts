@@ -84,7 +84,8 @@ export function arena(phase: number, fresh = false): void {
   }
   if (phase >= 3) {
     burningEdges(true)
-    setEyeColor(Color3.create(0.62, 0.85, 1))
+    // (his fire hotter in the last phase, still fire: the white-blue tint read as anything but fire)
+    setEyeColor(Color3.create(1, 0.72, 0.42))
   }
 }
 

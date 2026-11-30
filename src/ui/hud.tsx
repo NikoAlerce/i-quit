@@ -359,8 +359,8 @@ function Stakes() {
   // (high on the screen, over the shot's top: his face is in the middle of it)
   const y = V.H * 0.13
   const items: any[] = []
-  items.push(<Type key="k0" text="NOBODY LEAVES THE FIRM." finish="fire" cap={52 * S} x={V.W / 2} y={y} align="center" track={0.06} opacity={a} />)
-  items.push(<Type key="k1" text="THE ELEVATOR LOCKS AT MIDNIGHT. GET PAST HIM." finish="lamp" cap={26 * S} x={V.W / 2} y={y + 86 * S} align="center" track={0.1} opacity={a} />)
+  items.push(<Type key="k0" text="NOBODY GETS A RAISE." finish="fire" cap={52 * S} x={V.W / 2} y={y} align="center" track={0.06} opacity={a} />)
+  items.push(<Type key="k1" text="PAYROLL CLOSES AT MIDNIGHT. MAKE HIM SIGN." finish="lamp" cap={26 * S} x={V.W / 2} y={y + 86 * S} align="center" track={0.1} opacity={a} />)
   return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
 }
 
@@ -432,7 +432,7 @@ function Screens() {
     const hot = Math.max(0, 1 - t / 1.6)
     let y = bigTitle(items, 't', TITLE, 'fire', 92 * S, L, T, A, hot, 0.04)
     y += 36 * S
-    subLine(items, 's1', '11:55 PM. THE ELEVATOR LOCKS AT MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
+    subLine(items, 's1', '11:55 PM. PAYROLL CLOSES AT MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
     // (on the phone: a tap anywhere, and no mouse drawn by it)
     const prompt = V.touch ? 'TAP TO ASK FOR A RAISE' : 'CLICK TO ASK FOR A RAISE'
     const lines = wrap(prompt, 21 * S, 520 * S, 0.02)
@@ -447,8 +447,8 @@ function Screens() {
     const hot = Math.max(0, 1 - t / 1.4)
     bigTitle(items, 'n', V.phaseNum === 3 ? 'III' : 'II', 'fire', 120 * S, L, T, a, hot, 0)
   } else if (V.screen === 'won') {
-    // the result card, over the elevator's light: a forged-brass card in the middle of the screen, the title forged hot
-    // then cooling into the lamp's light, the time card's lines under it, a rank, and the way out
+    // the result card, over the rain of money: a forged-brass card in the middle of the screen, the title forged hot
+    // then cooling into the lamp's light, the time card's lines under it, a rank, and the way to ask again
     const a = A * Math.min(1, t / 0.6)
     const lamp = Math.min(1, Math.max(0, (t - 0.2) / 1.2))
     // (on the phone a size smaller, so its corners stay clear of the joystick and the round buttons)
@@ -473,7 +473,7 @@ function Screens() {
     y += tcap + 46 * S
     if (F.clockedOut) {
       const b = a * Math.min(1, Math.max(0, (t - 0.5) / 0.6))
-      items.push(<Type key="wl1" text="NOBODY LEAVES THE FIRM. EXCEPT YOU." finish="fire" cap={34 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
+      items.push(<Type key="wl1" text="HE SIGNED. THE RAISE IS YOURS." finish="fire" cap={34 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
       y += 74 * S
       const secs = Math.round(F.elapsed)
       const fired = Math.max(0, F.runs - 1 - (F.wins - 1))
@@ -481,7 +481,7 @@ function Screens() {
       const cols = [
         ['TIME', mmss(secs)],
         ['HITS TAKEN', String(F.hurts)],
-        ['NIGHTS LOST', String(fired)]
+        ['TIMES DENIED', String(fired)]
       ]
       cols.forEach(([k, v], i) => {
         const x = cx + cw * (0.2 + 0.3 * i)
@@ -489,16 +489,16 @@ function Screens() {
         items.push(<Type key={'wv' + i} text={v} finish="lamp" cap={46 * S} x={x} y={y + 36 * S} align="center" track={0.04} opacity={c3} />)
       })
       y += 120 * S
-      // the rank, with office humour for the time
-      const rank = secs < 180 ? 'MADE MAN' : secs < 210 ? "TWO WEEKS' NOTICE WAIVED" : "NO HARD FEELINGS. IT'S BUSINESS."
+      // the rank, with payroll humour for the time
+      const rank = secs < 180 ? 'EMPLOYEE OF THE MONTH' : secs < 210 ? 'CORNER OFFICE' : 'COST OF LIVING ADJUSTMENT'
       const c4 = a * Math.min(1, Math.max(0, (t - 1.4) / 0.6))
       items.push(<Type key="wr0" text={rank} finish="hot" cap={36 * S} x={mid} y={y} align="center" track={0.08} opacity={c4} />)
-      const best = 'OUT AT ' + F.clockedOut + (F.best > 0 && F.wins > 1 ? `   -   BEST ${mmss(F.best)}` : '')
+      const best = 'SIGNED AT ' + F.clockedOut + (F.best > 0 && F.wins > 1 ? `   -   BEST ${mmss(F.best)}` : '')
       if (best) items.push(<Type key="wr1" text={best} finish="fire" cap={20 * S} x={mid} y={y + 54 * S} align="center" track={0.2} opacity={c4 * 0.8} />)
     }
-    // the way out, under the card, breathing
+    // ask again, under the card, breathing
     const p = a * Math.min(1, Math.max(0, (t - 1.8) / 0.6)) * (0.75 + 0.25 * Math.sin(V.t * 2.6))
-    items.push(<Type key="w5" text="WALK INTO THE LIGHT" finish="lamp" cap={30 * S} x={mid} y={cy + ch + 46 * S} align="center" track={0.12} opacity={p} />)
+    items.push(<Type key="w5" text={V.touch ? 'TAP TO ASK AGAIN' : 'CLICK TO ASK AGAIN'} finish="lamp" cap={30 * S} x={mid} y={cy + ch + 46 * S} align="center" track={0.12} opacity={p} />)
   } else if (V.screen === 'fired') {
     const a = A * Math.min(1, t / 0.25)
     const hot = Math.max(0, 1 - t / 1.3)
@@ -508,7 +508,7 @@ function Screens() {
     let y = bigTitle(items, 'f', V.firedTitle, 'fire', 88 * S, L, T, a, hot, 0)
     y += 36 * S
     subLine(items, 'f3', V.firedWhy, 'fire', 20 * S, L + 4 * S, y, a * Math.min(1, t / 0.9))
-    subLine(items, 'f4', `BACK TO WORK  -  NIGHT ${F.runs + 1}`, 'hot', 17 * S, L + 4 * S, y + 56 * S, 0.9 * a, 0.24)
+    subLine(items, 'f4', `RAISE DENIED  -  NIGHT ${F.runs + 1}`, 'hot', 17 * S, L + 4 * S, y + 56 * S, 0.9 * a, 0.24)
     items.push(<Rule key="f5" x={L + 4 * S} y={y + 90 * S} w={fw} h={2 * S} color={tint(0.2, 0.08, 0.03)} opacity={0.9 * a} />)
     items.push(<Rule key="f6" x={L + 4 * S} y={y + 90 * S} w={fw * fuse} h={2 * S} color={FIRE} opacity={a} />)
     items.push(<Sprite key="f7" src={TEX.bar} crop={[em[0], em[1], em[2], em[3]]} x={L + 4 * S + fw * fuse - 16 * S} y={y + 75 * S} w={32 * S} h={32 * S} opacity={a} />)
@@ -539,7 +539,8 @@ function Reticle() {
 function TapLayer() {
   if (!V.touch) return null
   const st = F.state
-  const whole = st === 'wait' || st === 'intro'
+  // (and on the result card: a tap asks again)
+  const whole = st === 'wait' || st === 'intro' || st === 'won'
   const carry = F.prompt === 'TAP TO THROW'
   if (!whole && !carry) return null
   return (

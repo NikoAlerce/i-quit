@@ -1,9 +1,9 @@
 // The fight with the Boss: one fight for everyone in the scene (src/fightNet.ts says how it is shared).
 //
-// The Boss runs the Firm like a family. You came up to ask for a raise; he laughs; you quit; and nobody walks out of
-// the Firm. The only way out is the elevator behind him, and it locks at midnight: get past him before it does (six
-// blows, two in each of three phases; you never hit him freely) or belong to the Firm for good. The lobby holds on
-// him until you click; the opening tells it (beginIntro).
+// You came up to ask the Boss for a RAISE; he laughs and says nobody gets one. Payroll closes at midnight: make him
+// sign before it does (six blows, two in each of three phases; you never hit him freely) and the raise is yours, the
+// dollars raining down (src/payday.ts); lose, and it is back to work. The lobby holds on him until you click; the
+// opening tells it (beginIntro).
 //
 // ── The loop: survive and provoke, then punish a short earned window ──
 //   1  He runs a fixed chain of attacks per phase; every one is aimed, telegraphed (his pose and a mark on the desk)
@@ -60,9 +60,9 @@
 //   1  FLICK, ROLL, SLAM. Slow, long tells.
 //   2  rage (roar); the lamp flickers and dies, papers burn (less floor, lit by his fire); the clock theft.
 //      FLICK, ROLL x2, STAMP, STAMP, SLAM (feint, 2 rings), SWEEP L, SWEEP R.
-//   3  rage; the desk's edges burn, his eye-fire turns white-blue, the telephone rings (answer it: a heart back).
+//   3  rage; the desk's edges burn, his eye-fire burns at its fullest, the telephone rings (answer it: a heart back).
 //      FLICK, ROLL x3 + EYES, STAMP, STAMP, SLAM (feint, 3 rings), SWEEP R, SWEEP L, BREATH (cover), SMOKE.
-// The sixth stomp: the death cinematic and the elevator.
+// The sixth stomp: his last words (he signs), PAYDAY: money raining over the desk while you celebrate, the card.
 //
 // Hearts are each player's own: three, one back at each phase change; hurt, nothing hurts you for MERCY (2 s; your
 // avatar blinks), and nothing else changes: you keep your place and the controls. A player with
@@ -117,7 +117,7 @@ import {
 } from '@dcl/sdk/ecs'
 import { Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { movePlayerTo, triggerEmote } from '~system/RestrictedActions'
-import { DESK, eyeFireLevel, fireModels, flareEyes, setHoldBlaze, quietRisers, flashBoss, mugAtHome, preloadSkullDamage, setEyeFire, setParts, setSkullDamage } from './office'
+import { DESK, eyeFireLevel, fireModels, flareEyes, hideHeldCigar, setHoldBlaze, quietRisers, flashBoss, mugAtHome, preloadSkullDamage, setEyeFire, setParts, setSkullDamage } from './office'
 import { bossBreath, bossSmoke, breathAt, cigarInHand, runCigar, runJet } from './bossFx'
 import { beams, clearGroove, Eyes, quietEyes, grooveBreak, grooveBurns, grooveTo, prewarmEyeFx, runEyeFire, runGroove } from './eyeFx'
 import { sockets, SOCKETS } from './bossSockets'
@@ -136,6 +136,7 @@ import {
 import { amDriver, fight, fightW, FightShared, myAddress, myReport, myReportR, positionOf, roster, setupFightNet } from './fightNet'
 import { answerPhone, arena, PHONE, phoneRinging, ringPhone, setupArena } from './arena'
 import { say, setupVoice, VoiceId } from './voice'
+import { payBurst, startPayday, stopPayday } from './payday'
 import { duckMusic } from './music'
 import { emitter } from './budget'
 import { Material, MaterialTransparencyMode, ParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_SimulationSpace } from '@dcl/sdk/ecs'
@@ -665,6 +666,8 @@ let stampAt = Vector3.create(DESK.x, DESK.y, DESK.z)
 let stampLocked = false
 let stampFar = 0
 let introLong = true
+/** how the last night was lost ('' after a win): the next night's line follows it */
+let lastLoss: '' | 'hearts' | 'midnight' = ''
 let waitSince = 0
 let waitClicked = false
 let hurtThisRun = false
@@ -1721,7 +1724,7 @@ function begin() {
       // nobody stomped him: he gets up and mocks you
       yawTo = 0
       play('taunt', 1)
-      voice(rng() < 0.4 ? 'firm' : rng() < 0.5 ? 'laugh' : 'backtowork')
+      voice(rng() < 0.4 ? 'pay' : rng() < 0.5 ? 'laugh' : 'backtowork')
       go('lean')
       return
     case 'rage':
@@ -2727,13 +2730,12 @@ function runSmoke(dt: number, p: Vector3) {
 }
 
 // ───────────────────────── the beginning ─────────────────────────
-/** THE OPENING. The Boss runs the Firm like a family business: you came up to ask for a raise, he laughs, you quit,
- *  and nobody walks out of the Firm. The only way out is the elevator behind him; it locks at midnight. The first
- *  night of a visit tells it (about 14 s of real cuts; a click skips it after 2 s); later nights only "Back to work."
- *  STORY: when each beat starts, in seconds after the click. */
-// (timed to the recordings: you-raise 4.5 s, the laugh cut by DENIED (2.15 s), you-quit 3.1, quit 2.7, nobody 2.4,
-// firm 4.1; the fist lands 1.05 s after the pound starts)
-const STORY = { laugh: 4.7, pound: 5.65, denied: 6.7, quit: 8.9, rage: 12.1, nobody: 14.9, firm: 17.4, stakes: 18.2, end: 21.8 }
+/** THE OPENING. You came up to ask for a raise; he laughs and denies it; you insist; his eyes light: nobody gets a
+ *  raise. Payroll closes at midnight: make him sign. The first night of a visit tells it (about 22 s of real cuts; a
+ *  click skips it after 2 s); later nights only "Back to work." STORY: when each beat starts, in seconds after the click. */
+// (timed to the recordings: you-raise 4.5 s, the laugh cut by DENIED (2.15 s), you-insist 4.3, araise 3.7,
+// nobodyraise 4.3; the fist lands 1.05 s after the pound starts)
+const STORY = { laugh: 4.7, pound: 5.65, denied: 6.7, quit: 8.9, rage: 13.3, nobody: 17.1, stakes: 18.4, end: 21.8 }
 let introEyes = false
 let introSkip = false
 function beginIntro() {
@@ -2750,7 +2752,9 @@ function beginIntro() {
   if (!introLong) {
     endCinematic()
     play('roar', 1.6)
-    voice('backtowork', '')
+    // (after a loss on hearts he has just said it: the paperwork instead)
+    voice(lastLoss === 'hearts' ? 'paperwork' : 'backtowork', '')
+    lastLoss = ''
     felt('roar', 1, 0.95)
     shake(0.5)
     go('intro')
@@ -2804,38 +2808,37 @@ function runIntro(dt: number) {
     deskJolt(Vector3.create(f.x, DESK.y, f.z), 1)
   }
   if (at(STORY.quit)) {
-    // you quit: the wide low shot, you small on the desk and him towering behind it
+    // you insist: the wide low shot, you small on the desk and him towering behind it
     play('idle', 1, true)
-    say('you-quit', '', true)
-    cinematic(Vector3.create(p.x - 3.5, DESK.y + 1.4, p.z - 7.5), Vector3.create(p.x * 0.5 + k.x * 0.5, DESK.y + 4, p.z * 0.4 + k.z * 0.6), 3.1, { to: Vector3.create(p.x - 3, DESK.y + 1.2, p.z - 6.5), fov: 60, blend: 0, hold: true })
+    say('you-insist', '', true)
+    cinematic(Vector3.create(p.x - 3.5, DESK.y + 1.4, p.z - 7.5), Vector3.create(p.x * 0.5 + k.x * 0.5, DESK.y + 4, p.z * 0.4 + k.z * 0.6), 4.4, { to: Vector3.create(p.x - 3, DESK.y + 1.2, p.z - 6.5), fov: 60, blend: 0, hold: true })
   }
   if (at(STORY.rage)) {
-    // "You... QUIT?!": close on his skull, the fire lighting in his sockets
+    // "A... RAISE?!": close on his skull, the fire lighting in his sockets
     play('roar', 1.2)
-    say('quit', '', true)
+    say('araise', '', true)
     introEyes = true
     // (lit now, so the flare a size up shows in this close shot)
     setEyeFire(1)
     flareEyes(1.5)
     felt('roar', 1, 0.95)
     shake(0.6)
-    cinematic(Vector3.create(k.x - 1.5, k.y - 1.6, k.z - 9.5), k, 2.7, { to: Vector3.create(k.x - 0.8, k.y - 1, k.z - 7), lookTo: k, fov: 40, blend: 0, hold: true })
+    cinematic(Vector3.create(k.x - 1.5, k.y - 1.6, k.z - 9.5), k, 3.8, { to: Vector3.create(k.x - 0.8, k.y - 1, k.z - 7), lookTo: k, fov: 40, blend: 0, hold: true })
   }
   if (at(STORY.nobody)) {
-    // "Nobody quits.": he leans down to you over the desk
+    // "Nobody gets a raise.": he leans down to you over the desk
     const a = aim(LEAN_SKULL, p).yaw
     const skullAt = world(LEAN_SKULL, a)
     yawTo = a
     yawRate = 4
-    // (slow: he stays down over you through both lines)
+    // (slow: he stays down over you through the line and the stakes)
     play('lean', 0.62)
-    say('nobody', '', true)
+    say('nobodyraise', '', true)
     const side = p.x > DESK.x ? -1 : 1
     cinematic(Vector3.create(p.x + side * 8, DESK.y + 2, p.z - 11), Vector3.create(skullAt.x, skullAt.y + 1, skullAt.z), 6.8, {
       to: Vector3.create(p.x + side * 5, DESK.y + 3, p.z - 8), lookTo: Vector3.create(skullAt.x, skullAt.y - 1.5, skullAt.z), fov: 62, blend: 0, hold: true
     })
   }
-  if (at(STORY.firm)) say('firm', '', true)
   if (at(STORY.stakes)) Fight.stakes = Fight.stakesMax = STORY.end - STORY.stakes + 1.6
   if (t >= STORY.end) introDone()
 }
@@ -2907,53 +2910,100 @@ function die() {
   if (!Fight.best || Fight.elapsed < Fight.best) Fight.best = Math.round(Fight.elapsed)
   Fight.clockedOut = clockText()
   console.log(`[fight] WON in ${Fight.elapsed.toFixed(1)} s of fighting, clock ${Fight.clockedOut}; dead air ${deadT.toFixed(1)} of ${fightT.toFixed(1)} s`)
-  // close on his face, low, following it as he slides back down the desk
+  // close on his face, low, following it as he heaves himself up again to pay you
   const f0 = world(SLUMP_SKULL)
-  const f1 = world(DEATH_FACE)
+  const f1 = world(IDLE_SKULL)
   cinematic(Vector3.create(f0.x + 2.5, DESK.y + 1.6, f0.z - 8), f0, 4.2, {
-    to: Vector3.create(f1.x + 2, DESK.y + 1.8, f1.z - 9), lookTo: f1, fov: 42, blend: 0.35
+    to: Vector3.create(f0.x + 2, DESK.y + 1.8, f0.z - 11), lookTo: f1, fov: 46, blend: 0.35
   })
+  payN = 0
+  paySnap = 0
   Fight.cinematic = true
   go('dying')
 }
 function runEnding(dt: number) {
-  // (the clip's own clock: last gasp 0.4 s, jaw 0.73, the slide 1.33-2.8, still from 2.8)
-  // his fire gutters down to embers through the slide and goes out
-  if (t < 1.33) setEyeFire(2)
-  else if (t < 2.8) setEyeFire(Math.sin(t * 30) > 0.3 - (t - 1.33) / 1.5 ? 1 : 0)
-  else setEyeFire(-1)
-  if (t >= 0.73 && t - dt < 0.73) say('death', '', true)
-  if (t >= 2.8 && t - dt < 2.8) {
-    sfx('crack', world(DEATH_FACE), 0.6, 0.6)
-    burst(world(DEATH_FACE), 'embers', 0.5)
+  // (the slump's own clock: last gasp 0.4 s, jaw 0.73; at PAY_AT he heaves himself up into the flick, beaten: his fire
+  // down to an iris)
+  setEyeFire(t < 1.33 ? 2 : 0)
+  // his last words: he gives in and signs
+  if (t >= 0.5 && t - dt < 0.5) say('takeit', '', true)
+  // PAYDAY: the dollars come down over the whole desk (src/payday.ts), and he pays you with his own hand: his cigar
+  // flick, a fistful of bills off his fingers at each snap (no stub, no ember, no ring, no cue)
+  if (t >= PAY_AT && t - dt < PAY_AT) {
+    startPayday()
+    sfx('win', undefined, 0.9)
+    yawTo = clamp(aim(FLICK_COAL, CHEER_AT).yaw * 0.5, -20, 20)
+    payN = 1
+    paySnap = 0
+    play('flick', FLICK_SPEED)
+    // (his hand is empty: it is money he throws, not his cigar's stubs)
+    hideHeldCigar(true)
+    // (a slow blend up out of the slump: he gets up, he does not pop up)
+    fadeLen = 1
   }
-  if (t >= 4.2 && t - dt < 4.2) sfx('win', undefined, 0.9)
-  // the elevator: a ding, its doors part on light that spills across the dark office floor toward you
-  if (t >= 5.2 && t - dt < 5.2) {
-    showLift(true)
+  payFlicks()
+  // a wide low shot: you celebrating in the rain of money, him fallen on the desk behind you
+  if (t >= 4.2 && t - dt < 4.2) {
+    const at = CHEER_AT
+    // (wide enough to hold him behind you, his paying hand and his skull in the frame)
+    const camAt = Vector3.create(at.x + 4, DESK.y + 1.2, at.z - 10)
+    void movePlayerTo({ newRelativePosition: at, cameraTarget: Vector3.create(at.x, DESK.y + 2, at.z + 8), avatarTarget: camAt })
     endCinematic()
-    cinematic(Vector3.create(DESK.x + 26, DESK.y + 2, DESK.z - 4), Vector3.create(LIFT.x, LIFT.y + 14, LIFT.z), 4.6, {
-      to: Vector3.create(LIFT.x - 26, LIFT.y + 9, LIFT.z - 70), lookTo: Vector3.create(LIFT.x, LIFT.y + 12, LIFT.z), fov: 55, blend: 1.4
+    cinematic(camAt, Vector3.create(at.x + 0.5, DESK.y + 5.5, at.z + 6), 7, {
+      to: Vector3.create(at.x + 3.2, DESK.y + 1.1, at.z - 8.5), lookTo: Vector3.create(at.x + 0.5, DESK.y + 5.8, at.z + 6), fov: 64, blend: 0.5, hold: true, keep: true
     })
-    sfx('ding', Vector3.create(LIFT.x, LIFT.y + 20, LIFT.z - 4), 1)
+    cheerN = 0
+    cheerT = 0.4
   }
-  if (t >= 6.5 && t - dt < 6.5) shout('THE ELEVATOR IS HERE.', 2.4)
-  if (t > 5.8) elevatorLight(Math.min(1, (t - 5.8) / 2.2))
-  if (t >= 8 && t - dt < 8) {
-    void movePlayerTo({ newRelativePosition: Vector3.create(LIFT.x, LIFT.y + 0.5, LIFT.z - 24), cameraTarget: Vector3.create(LIFT.x, LIFT.y + 10, LIFT.z) })
-  }
-  if (t >= 10) {
-    endCinematic()
+  if (t >= 4.2) cheer(dt)
+  if (t >= 6.6 && t - dt < 6.6) say('you-win', '', true)
+  // the card over the shot (the shot holds until you ask again)
+  if (t >= 8.4) {
     Fight.cinematic = false
-    place(liftT, Vector3.create(LIFT.x, LIFT.y + 6, LIFT.z - 1.5), 8)
-    hint('WALK INTO THE LIGHT', 30)
-    say('you-out', '', true)
+    hint('', 0)
     go('won')
   }
 }
+/** where you celebrate (the wide low shot of the win), and when he starts paying (s after the last stomp) */
+const CHEER_AT = Vector3.create(DESK.x - 2, DESK.y + 0.3, DESK.z + 1)
+const PAY_AT = 1.3
+/** he pays: the flick played this many times, a fistful of bills at each snap; then he stands there, beaten */
+const PAY_FLICKS = 3
+let payN = 0
+let paySnap = 0
+function payFlicks() {
+  if (payN < 1 || payN > PAY_FLICKS || curClip !== 'flick') return
+  while (paySnap < FLICK.snaps.length && ct >= FLICK.snaps[paySnap]) {
+    paySnap++
+    payBurst(world(FLICK_TIP), Vector3.create(CHEER_AT.x, DESK.y + 1.5, CHEER_AT.z))
+  }
+  if (ct >= FLICK.len - 0.05) {
+    payN++
+    paySnap = 0
+    if (payN <= PAY_FLICKS) play('flick', FLICK_SPEED)
+    else play('idle', 1, true)
+  }
+}
+/** your avatar celebrates the raise: a few built-in emotes in a row */
+const CHEERS = ['fistpump', 'money', 'clap', 'handsair', 'money', 'disco']
+let cheerN = 0
+let cheerT = 0
+function cheer(dt: number) {
+  if (cheerN >= CHEERS.length) return
+  cheerT -= dt
+  if (cheerT > 0) return
+  cheerT = 2.6
+  void triggerEmote({ predefinedEmote: CHEERS[cheerN++] })
+}
+/** asked again (a click on the card, or the bot): the lobby again; once only until the lobby shows */
+let askedAgain = false
 function anotherNight() {
+  if (askedAgain) return
+  askedAgain = true
   hide(liftT)
-  sfx('ding', undefined, 0.6, 1.2)
+  stopPayday()
+  hideHeldCigar(false)
+  endCinematic()
   void movePlayerTo({ newRelativePosition: Vector3.create(DESK.x, DESK.y + 1, FRONT_Z + 2.5), cameraTarget: Vector3.create(DESK.x, DESK.y + 10, DESK.z + 13) })
   // tell the driver (a click in the won state means: another night)
   const r = myReport()
@@ -3286,7 +3336,7 @@ export function setupBossFight() {
   skullT = engine.addEntity()
   // (no clickable label on him: the lobby starts with a click anywhere, and a label that does nothing in the fight
   // was what players saw over him)
-  liftT = target('WORK ANOTHER NIGHT', () => {
+  liftT = target('ASK AGAIN', () => {
     if (Fight.state === 'won') anotherNight()
   }, 30)
   // the cold ember can also be clicked (E or the mouse) when you stand by it
@@ -3581,9 +3631,12 @@ function follow(dt: number, p: Vector3) {
     }
   }
   if (s.mode === 'wait') {
-    // (no fire in the lobby: it lights when you provoke him, at "YOU... QUIT?!")
+    // (no fire in the lobby: it lights when you provoke him, at "A... RAISE?!")
     setEyeFire(-1)
     if (Fight.state !== 'wait') {
+      askedAgain = false
+      stopPayday()
+      hideHeldCigar(false)
       resetLocal()
       playWait()
           go('wait')
@@ -3626,11 +3679,11 @@ function follow(dt: number, p: Vector3) {
       hint('', 0)
       sfx('fired', undefined, 0.9)
       play('taunt', 1)
-      // (midnight: the elevator locks and you belong to the Firm; out of hearts: he gets rid of you, the mob's way)
+      // (midnight: payroll is closed, no raise, back to work (the next night's opening says it); out of hearts: back to work)
       // (forced: the night's last line is never skipped for a taunt still playing)
-      if (s.why === 'midnight') say('midnight', '', true)
-      else if (!Fight.down) say('fired', '', true)
-      shout(s.why === 'midnight' ? 'THE ELEVATOR IS LOCKED.' : "YOU'RE FIRED.", 3.2)
+      lastLoss = s.why === 'midnight' ? 'midnight' : 'hearts'
+      say(s.why === 'midnight' ? 'payrollclosed' : 'backtowork', '', true)
+      shout(s.why === 'midnight' ? 'PAYROLL IS CLOSED.' : 'BACK TO WORK.', 3.2)
       Fight.clock = s.why === 'midnight' ? 0 : Fight.clock
       pinPlayer(false)
       go('fired')
@@ -3648,7 +3701,13 @@ function follow(dt: number, p: Vector3) {
       console.log('[fight] mercy: won, reset')
     }
     if (Fight.state === 'dying') runEnding(dt)
-    else if (Fight.state === 'won' && Math.abs(p.x - LIFT.x) < 9 && p.z > LIFT.z - 3 && p.y < DESK.y - 10) anotherNight()
+    else if (Fight.state === 'won') {
+      cheer(dt)
+      payFlicks()
+      // (a click anywhere, or a tap, asks again: the lobby)
+      const click = inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped()
+      if (click && t > 1.5) anotherNight()
+    }
     return
   }
   // his rage: shown as the driver writes it; a rise nobody here saw caused (a clean chain) still makes him flinch
@@ -3663,8 +3722,9 @@ function follow(dt: number, p: Vector3) {
     if (Fight.state === 'dying' || Fight.state === 'won') lv = Fight.state === 'dying' && t < 1.2 ? 1 : -1
     else if (Fight.state === 'intro') lv = introEyes ? 1 : -1
     else if (s.mode === 'fight') {
-      lv = Fight.phase === 3 ? 3 : Math.min(3, Fight.phase - 1 + (s.rage >= 0.66 ? 2 : s.rage >= 0.33 ? 1 : 0))
-      // (phase 3: his whole sockets ablaze, all the time)
+      // (a small flame from the first blow on, bigger each phase, a size up when his gauge is nearly full; phase 3:
+      // his whole sockets ablaze, all the time)
+      lv = Math.min(3, Fight.phase + (s.rage >= 0.66 ? 1 : 0))
       if (Fight.move === 'tantrum' || Fight.move === 'rage') lv = 3
       if (gutter > 0) {
         gutter -= dt
