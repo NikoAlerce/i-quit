@@ -924,31 +924,46 @@ under_ = sheet('letter2', *A4, (-2.1, 1.0, BLOT[2] + GAP), rz=4, curl=0.01, segs
 LETTER_Z, LETTER_CURL = BLOT[2] + GAP + 0.01 + GAP, 0.05
 letter = sheet('letter', *A4, (-2.6, 1.4, LETTER_Z), rz=-9, curl=LETTER_CURL)
 cull_under(under_, [letter['rect']], 0.06)
-stamp_t = bpy.data.curves.new('stamp', 'FONT')
-stamp_t.body = 'FIRED'
-stamp_t.size = 0.9
-stamp_t.extrude = 0.004
-stamp_t.align_x = 'CENTER'
-st = obj('stamp', stamp_t)
-st.location = (0, 0, 0)
-select([st])
-bpy.ops.object.convert(target='MESH')
-st = bpy.context.view_layer.objects.active
-st.data.materials.clear()
-st.data.materials.append(mat('StampInk', color=(0.55, 0.02, 0.02), rough=0.7))
-place(st, (-2.3, 0.0, 0.0), rz=-9 + 14)
-# the ink follows the letter's curl, GAP over it
 lx_, ly_, lw_, _, lrz = letter['rect']
 c_, s_ = math.cos(math.radians(lrz)), math.sin(math.radians(lrz))
-for v in st.data.vertices:
-    u_ = ((v.co.x - lx_) * c_ + (v.co.y - ly_) * s_) / (lw_ / 2)
-    v.co.z += LETTER_Z + LETTER_CURL * u_ * u_ + GAP
-bm = bmesh.new()
-bm.from_mesh(st.data)
-bm.normal_update()
-bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.5], context='FACES')
-bm.to_mesh(st.data)
-bm.free()
+
+
+def ink(name, body, size, at, rz, m, local=False, align='CENTER'):
+    """Text laid on the letter: it follows the letter's curl, GAP over it, with no underside. at: a point of the desk, or
+    (local) of the sheet, x across it, y up the page (the far edge is the top, as read from the player's side)."""
+    t_ = bpy.data.curves.new(name, 'FONT')
+    t_.body = body
+    t_.size = size
+    t_.extrude = 0.004
+    t_.align_x = align
+    t_.align_y = 'CENTER'
+    o_ = obj(name, t_)
+    select([o_])
+    bpy.ops.object.convert(target='MESH')
+    o_ = bpy.context.view_layer.objects.active
+    o_.data.materials.clear()
+    o_.data.materials.append(m)
+    if local:
+        at = (lx_ + at[0] * c_ - at[1] * s_, ly_ + at[0] * s_ + at[1] * c_)
+        rz = lrz + rz
+    place(o_, (at[0], at[1], 0.0), rz=rz)
+    for v in o_.data.vertices:
+        u_ = ((v.co.x - lx_) * c_ + (v.co.y - ly_) * s_) / (lw_ / 2)
+        v.co.z += LETTER_Z + LETTER_CURL * u_ * u_ + GAP
+    bm = bmesh.new()
+    bm.from_mesh(o_.data)
+    bm.normal_update()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.5], context='FACES')
+    bm.to_mesh(o_.data)
+    bm.free()
+    return o_
+
+
+# a raise request: typed heading and addressee over the typed lines, his red stamp across it
+type_ink = mat('TypeInk', color=(0.05, 0.05, 0.06), rough=0.6)
+inks = [ink('stamp', 'DENIED', 0.9, (-2.3, 0.0), -9 + 14, mat('StampInk', color=(0.55, 0.02, 0.02), rough=0.7)),
+        ink('heading', 'RAISE REQUEST', 0.36, (0.0, 2.25), 0, type_ink, local=True),
+        ink('addressee', 'To: The Boss       From: You', 0.17, (-1.6, 1.72), 0, type_ink, local=True, align='LEFT')]
 # the stack of files on the right: a manila folder on the desk, twelve sheets on it, each GAP over the one below, its
 # edges reaching down to it; what the sheets above hide is not kept
 folder_m = mat('Manila', color=(0.55, 0.40, 0.20), rough=0.75)
@@ -960,7 +975,7 @@ for i in range(12):
                        rz=8 + rng.uniform(-5, 5), segs=16, thick=GAP))
 for i, s in enumerate([folder, *stack]):
     cull_under(s, [q['rect'] for q in stack[i:]], 0.06)
-papers = join([letter, under_, st, *stack, folder], 'papers')
+papers = join([letter, under_, *inks, *stack, folder], 'papers')
 props.append(papers)
 made['props']['props'] = props
 made['cigar']['cigar'] = [cigar]

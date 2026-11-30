@@ -11,6 +11,7 @@ import {
 import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { dropEmitter, emitter, emitterOn } from './budget'
 import { DESK } from './office'
+import { Volume } from './volume'
 
 export const TEX = (n: string) => `assets/textures/fx-${n}.png`
 const PARK = Vector3.create(DESK.x, DESK.y - 40, DESK.z)
@@ -79,7 +80,7 @@ const park = (e: Entity) => {
 }
 
 // ───────────────────────── sounds ─────────────────────────
-export type Sfx = 'slam' | 'whoosh' | 'fire' | 'smoke' | 'laugh' | 'roar' | 'hurt' | 'pow' | 'crack' | 'tick' | 'heart' | 'win' | 'fired' | 'ding' | 'boom' | 'burst' | 'crash'
+export type Sfx = 'slam' | 'whoosh' | 'fire' | 'smoke' | 'laugh' | 'roar' | 'hurt' | 'pow' | 'crack' | 'tick' | 'heart' | 'win' | 'fired' | 'ding' | 'boom' | 'burst' | 'crash' | 'roll' | 'laser'
 const voices: Entity[] = []
 let voice = 0
 /** A sound at a place (spatial) or everywhere (`at` omitted). Ten voices, used in turn. What the player must FEEL is
@@ -102,7 +103,23 @@ export function sound(url: string, at?: Vector3, volume = 1, pitch = 1): void {
   }
   const e = voices[voice++ % voices.length]
   Transform.getMutable(e).position = at ?? Vector3.create(DESK.x, DESK.y + 2, DESK.z)
-  AudioSource.createOrReplace(e, { audioClipUrl: url, playing: true, loop: false, volume, pitch, global: !at })
+  AudioSource.createOrReplace(e, { audioClipUrl: url, playing: true, loop: false, volume: volume * Volume.sound, pitch, global: !at })
+}
+/** a long sound on a channel of its own (the pens' rolling cart, the beams' laser hum): `on` starts it from its
+ *  beginning (once: a second start while it plays does not stack another), off cuts it */
+const held: Partial<Record<Sfx, Entity>> = {}
+const heldOn: Partial<Record<Sfx, boolean>> = {}
+export function holdSfx(name: Sfx, on: boolean, volume = 1, loop = false): void {
+  if (!!heldOn[name] === on) return
+  heldOn[name] = on
+  let e = held[name]
+  if (!e) {
+    e = engine.addEntity()
+    Transform.create(e, { position: Vector3.create(DESK.x, DESK.y + 2, DESK.z) })
+    held[name] = e
+  }
+  if (on) AudioSource.createOrReplace(e, { audioClipUrl: `assets/sounds/fight-${name}.ogg`, playing: true, loop, volume: volume * Volume.sound, global: true })
+  else if (AudioSource.has(e)) AudioSource.getMutable(e).playing = false
 }
 
 // ───────────────────────── marks on the desk ─────────────────────────
@@ -276,7 +293,7 @@ export { park }
 /** Flames rising off the desk along a lane: the entity is placed by bossFight.ts (child of the pivot, pointing along
  *  the lane), the box is the lane's size. */
 const extras = new Map<Entity, { e: Entity; scale: Vector3 }[]>()
-export function laneFire(e: Entity, length: number, width: number): void {
+export function laneFire(e: Entity, length: number, width: number, tall = 1): void {
   // the fire poured along the desk: a river of it streaming away from him (fx-flow lying on the wood) with flames
   // standing up out of it (two curtains of fx-curtain along its length, a little apart, the fire running through them)
   const parts: { e: Entity; scale: Vector3 }[] = []
@@ -288,10 +305,12 @@ export function laneFire(e: Entity, length: number, width: number): void {
   Transform.getMutable(carpet).rotation = Quaternion.multiply(Quaternion.fromEulerDegrees(0, 90, 0), FLAT)
   stream(carpet, 1, 0.9)
   parts.push({ e: carpet, scale: Vector3.create(length * 0.58, width * 2.3, 1) })
-  for (const [x, turn, h, speed] of [[-width * 0.34, 88, 4.2, 0.3], [width * 0.36, 92, 3.5, 0.36], [0, 90, 2.6, 0.42]]) {
+  // (`tall`: the curtains' and flames' height; the breath's band is low, 30 Nov: a knee-high stripe you jump)
+  for (const [x, turn, h0, speed] of [[-width * 0.34, 88, 4.2, 0.3], [width * 0.36, 92, 3.5, 0.36], [0, 90, 2.6, 0.42]]) {
+    const h = h0 * tall
     const c = streamPlane(TEX('curtain'), Color3.create(1, 0.8, 0.6), 1.0, 1, length / 34, 1)
     Transform.getMutable(c).parent = e
-    Transform.getMutable(c).position = Vector3.create(x, h / 2 - 0.45, far)
+    Transform.getMutable(c).position = Vector3.create(x, h / 2 - (tall < 1 ? 0.3 : 0.45), far)
     Transform.getMutable(c).rotation = Quaternion.fromEulerDegrees(0, turn, 0)
     stream(c, 1, speed)
     parts.push({ e: c, scale: Vector3.create(length * 0.58, h, 1) })
@@ -303,8 +322,8 @@ export function laneFire(e: Entity, length: number, width: number): void {
     simulationSpace: PBParticleSystem_SimulationSpace.PSS_WORLD,
     shape: ParticleSystem.Shape.Box({ size: Vector3.create(width, 0.3, length) }),
     initialVelocitySpeed: { start: 0.3, end: 1.2 },
-    additionalForce: Vector3.create(0, 4.6, 0),
-    initialSize: { start: 1.9, end: 3.2 }, sizeOverTime: { start: 0.8, end: 1.8 },
+    additionalForce: Vector3.create(0, 4.6 * tall, 0),
+    initialSize: { start: 1.9 * Math.max(0.4, tall), end: 3.2 * Math.max(0.4, tall) }, sizeOverTime: { start: 0.8, end: tall < 1 ? 1.1 : 1.8 },
     initialRotation: Quaternion.fromEulerDegrees(0, 0, 0), rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 60),
     initialColor: { start: Color4.create(1, 0.92, 0.75, 1), end: Color4.create(1, 0.7, 0.45, 1) },
     colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(0.7, 0.2, 0.06, 0) },

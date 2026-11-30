@@ -10,6 +10,7 @@
 #   assets/textures/bill-p2.png    256 x 256, the back, the same way
 #   assets/textures/bill-pile.png  512 x 512, a heap of overlapping bills with soft contact shadows, clear around it
 #   assets/textures/coin.png       128 x 128, a gold coin with a skull, clear around it
+#   assets/textures/bundle-edge.png 256 x 64, the side of a strapped bundle (paper edges and the band)
 import math
 import random
 from pathlib import Path
@@ -376,10 +377,22 @@ def main():
     coin.paste(base, (0, 0), mask)
     coin.resize((128, 128), Image.LANCZOS).save(OUT / 'coin.png', optimize=True)
 
+    # the side of a strapped bundle: a hundred paper edges, a paper band round its middle, darker toward the bottom
+    E = Image.new('RGB', (256, 64), (200, 206, 182))
+    ed = ImageDraw.Draw(E)
+    for y in range(64):
+        v = random.uniform(0.82, 1.06) * (1 - 0.35 * y / 63)
+        c = (int(214 * v), int(220 * v), int(192 * v)) if y % 3 else (int(150 * v), int(168 * v), int(140 * v))
+        ed.line([(0, y), (255, y)], fill=c)
+    ed.rectangle([112, 0, 144, 63], fill=(196, 160, 92))
+    ed.line([(112, 0), (112, 63)], fill=(120, 90, 40), width=2)
+    ed.line([(144, 0), (144, 63)], fill=(120, 90, 40), width=2)
+    E.save(OUT / 'bundle-edge.png', optimize=True)
+
     f.resize((1040, 460)).save(Path(__file__).resolve().parent.parent / 'design' / 'payday-bill-front.png')
     b.resize((1040, 460)).save(Path(__file__).resolve().parent.parent / 'design' / 'payday-bill-back.png')
     total = 0
-    for n in ('bill.png', 'bill-p1.png', 'bill-p2.png', 'bill-pile.png', 'coin.png'):
+    for n in ('bill.png', 'bill-p1.png', 'bill-p2.png', 'bill-pile.png', 'coin.png', 'bundle-edge.png'):
         s = (OUT / n).stat().st_size
         total += s
         print(f'{n:16s} {s // 1024:4d} KB')

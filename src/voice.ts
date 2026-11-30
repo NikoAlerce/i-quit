@@ -12,6 +12,7 @@ import { Vector3 } from '@dcl/sdk/math'
 import { getSceneInformation } from '~system/Runtime'
 import { DESK } from './office'
 import { sfx, Sfx } from './fightFx'
+import { Volume } from './volume'
 
 export const VOICE = {
   // (the story is the raise's: you ask for one, he denies it, you make him sign before payroll closes at midnight.
@@ -96,7 +97,7 @@ export function say(id: VoiceId, name = '', force = false): void {
       speaker = engine.addEntity()
       Transform.create(speaker, { position: Vector3.create(DESK.x, DESK.y + 12, DESK.z + 12) })
     }
-    AudioSource.createOrReplace(speaker, { audioClipUrl: file, playing: true, loop: false, volume: 1, global: true })
+    AudioSource.createOrReplace(speaker, { audioClipUrl: file, playing: true, loop: false, volume: Volume.sound, global: true })
   } catch (e) {
     console.log('[voice] could not play ' + id)
   }

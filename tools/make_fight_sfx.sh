@@ -64,3 +64,6 @@ mk crack -i $U/bone.mp3 -filter_complex "[0]$(cut 0.1 1.3),$(fin -8)"
 mk hurt -i $U/umph.mp3 -i $U/impact.mp3 -filter_complex "[0]$(cut 0.6 1.4),volume=1.5[a];[1]$(cut 0 0.6),volume=0.45,afade=t=out:st=0.3:d=0.3[b];[a][b]amix=inputs=2:normalize=0,$(fin -8)"
 mk fire -i $U/flame.mp3 -filter_complex "[0]$(cut 0 5.6),afade=t=in:d=0.05,afade=t=out:st=4.6:d=1.0,$(fin -9)"
 mk whoosh -i $U/swoosh.mp3 -filter_complex "[0]$(cut 0.05 1.4),afade=t=out:st=1.0:d=0.35,$(fin -11)"
+# (two more of his own, 30 Nov: the pens rolling and the beams of his eyes)
+mk roll -i $U/roll.mp3 -filter_complex "[0]$(cut 0.2 4.2),afade=t=in:d=0.08,afade=t=out:st=3.2:d=0.8,$(fin -10)"
+mk laser -i $U/laser.mp3 -filter_complex "[0]$(cut 0.3 5.3),afade=t=in:d=0.05,afade=t=out:st=4.2:d=0.8,$(fin -9)"

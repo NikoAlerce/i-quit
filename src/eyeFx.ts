@@ -7,14 +7,135 @@
 //           (the tell), then each a blinding thread in a red glow (fx-beam streaming along crossed planes), flickering;
 //           where they meet the desk sparks hiss off a molten glow, and a burning GROOVE is left behind (fx-groove)
 //           that stays dangerous GROOVE_HURT seconds.
-import { Billboard, BillboardMode, engine, Entity, ParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_SimulationSpace, Transform } from '@dcl/sdk/ecs'
+import { Animator, Billboard, BillboardMode, engine, Entity, ParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_SimulationSpace, Transform } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { emitter, emitterOn } from './budget'
 import { crossed, lay, paint, park, quad, span, stream, TEX } from './fightFx'
-import { DESK, EYE_FIRE, eyeColor, eyeFireLevel, eyeFlaring, eyeRisers } from './office'
+import { bossModel, DESK, EYE_FIRE, eyeColor, eyeFireLevel, eyeFlaring, eyeRisers } from './office'
 import { camNow } from './fightCam'
+import { SOCKETS, sockets } from './bossSockets'
 
 export type Eyes = { P: Vector3; N: Vector3; up: Vector3; head: Vector3 }
+
+// ───────────────────────── where the Explorer really has his eyes ─────────────────────────
+// The fight's own clock of his clip (src/bossFight.ts `ct`) looks up one clip alone, from when it asked for it. The
+// Explorer: (1) puts a clip whose state is written with `shouldReset` back to its first frame on EVERY write of the
+// Animator that carries it, not only when it starts (until 30 Nov the fight sent it with every crossfade write, and the
+// new clip stood on its first frame through the whole blend while the fight's clock ran on: the fire ran 0.3 s of his
+// clip ahead of his skull, metres off in a sweep or a pound); (2) through a blend he is a mix of the clip he leaves and
+// the one he enters. Here: a clock per clip kept the way the Explorer keeps it, from what his Animator holds at the END
+// of each tick (what goes out to the Explorer: a late system, after the fight has written), and the table looked up for
+// every clip with weight, mixed by those weights.
+/** how the Explorer treats `shouldReset`: 'write' on every update of the Animator, 'start' only from stopped to playing */
+const RESET_ON = 'write' as 'write' | 'start'
+/** TEST: a log line a frame while he plays a big move (the first two of each clip in a session); false in play */
+const LOG_EYES = false
+/** TEST: every other clip he plays, the fire placed the old way (the fight's clock), to compare; false in play */
+const TEST_AB = false
+let abClip = ''
+let abOld = false
+/** a clip's clock: t as the Explorer runs it, ts as the fight's own clock would (for the log) */
+type Clock = { clip: string; t: number; ts: number; playing: boolean; ended: boolean; speed: number; loop: boolean; weight: number }
+const clocks = new Map<string, Clock>()
+let animSeen = ''
+const logged = new Map<string, number>()
+let logClip = ''
+const LOG_CLIPS = ['sweep', 'scytheL', 'scytheR', 'slam', 'poundP', 'poundN', 'chop', 'roar', 'tantrum', 'lean']
+let clocksOn = false
+let clocksSystem = false
+/** his clips' clocks at the end of a tick: time runs on with the states the Explorer had, then what the tick wrote to
+ *  his Animator applies (a system that runs after every other: the fight writes his clips in its own) */
+function runClocks(dt: number): void {
+  const b = bossModel()
+  const a = b ? Animator.getOrNull(b) : null
+  clocksOn = !!a
+  if (!a) return
+  for (const c of clocks.values()) {
+    if (!c.playing || c.ended) continue
+    c.t += dt * c.speed
+    c.ts += dt * c.speed
+    const len = SOCKETS[c.clip]?.len ?? 0
+    if (!c.loop && len > 0 && c.t >= len) {
+      c.t = len
+      c.ended = true
+    }
+  }
+  const key = JSON.stringify(a.states)
+  if (key === animSeen) return
+  animSeen = key
+  for (const s of a.states) {
+    let c = clocks.get(s.clip)
+    if (!c) {
+      c = { clip: s.clip, t: 0, ts: 0, playing: false, ended: false, speed: 1, loop: true, weight: 0 }
+      clocks.set(s.clip, c)
+    }
+    const playing = !!s.playing
+    const start = playing && !c.playing
+    if (playing && s.shouldReset && (RESET_ON === 'write' || start)) {
+      c.t = 0
+      c.ended = false
+    } else if (start && c.ended) {
+      // (a clip that ran out is wound back to its start by the Explorer: played again, it starts over)
+      c.t = 0
+      c.ended = false
+    }
+    // (the fight's own idea, for the log: a reset only as the clip starts)
+    if (playing && s.shouldReset && start) c.ts = 0
+    c.playing = playing
+    c.speed = s.speed ?? 1
+    c.loop = s.loop ?? true
+    c.weight = s.weight ?? 1
+  }
+}
+/** a world point in his pivot's metres (`pt` the pivot's transform) */
+function toLocal(p: Vector3, pt: { position: Vector3; rotation: Quaternion }): Vector3 {
+  const r = pt.rotation
+  return Vector3.rotate(Vector3.subtract(p, pt.position), Quaternion.create(-r.x, -r.y, -r.z, r.w))
+}
+/** the table's points (src/bossSockets.ts `sockets`: eyes, head, cigar) as the Explorer shows him `ahead` seconds on:
+ *  every clip with weight, at its own clock, mixed by the weights; in his pivot's metres, unturned (null: his Animator
+ *  is not there). src/bossFight.ts eyesNow can take its points from here instead of its own clip clock. */
+export function socketsShown(ahead = 0): [number, number, number][] | null {
+  return shown(ahead)?.q ?? null
+}
+function shown(lead: number): { q: [number, number, number][]; top: Clock } | null {
+  let w = 0
+  const acc: [number, number, number][] = [0, 1, 2, 3, 4, 5].map(() => [0, 0, 0])
+  let top: Clock | null = null
+  for (const c of clocks.values()) {
+    if (!c.playing || c.weight <= 0 || !SOCKETS[c.clip]) continue
+    const q = sockets(c.clip, c.t + (c.ended ? 0 : lead * c.speed), c.loop)
+    for (let i = 0; i < acc.length; i++) for (let k = 0; k < 3; k++) acc[i][k] += q[i][k] * c.weight
+    w += c.weight
+    if (!top || c.weight > top.weight) top = c
+  }
+  if (w <= 0 || !top) return null
+  return { q: acc.map((a) => [a[0] / w, a[1] / w, a[2] / w]), top }
+}
+/** his eyes as the Explorer shows them, in his pivot's metres */
+function eyesShown(lead: number): Eyes | null {
+  const s = shown(lead)
+  if (!s) return null
+  const v = (i: number) => Vector3.create(s.q[i][0], s.q[i][1], s.q[i][2])
+  const e = { P: v(0), N: v(1), up: v(2), head: v(3) }
+  if (LOG_EYES) logEyes(s.top, e, lead)
+  return e
+}
+let logT = 0
+let oldP: Vector3 | null = null
+function logEyes(top: Clock, e: Eyes, lead: number) {
+  if (top.clip !== logClip) {
+    logClip = top.clip
+    logged.set(top.clip, (logged.get(top.clip) ?? 0) + 1)
+  }
+  if (!LOG_CLIPS.includes(top.clip) || (logged.get(top.clip) ?? 0) > 2) return
+  const naive = sockets(top.clip, top.ts + lead * top.speed, top.loop)[0]
+  const d = Math.hypot(naive[0] - e.P.x, naive[1] - e.P.y, naive[2] - e.P.z)
+  const f = (n: number) => n.toFixed(2)
+  const mix = [...clocks.values()].filter((c) => c.playing && c.weight > 0).map((c) => `${c.clip}*${f(c.weight)}@${f(c.t)}`).join('+')
+  const old = oldP ? ` old ${f(oldP.x)},${f(oldP.y)},${f(oldP.z)}` : ''
+  console.log(`[eyefx] t=${f(logT)} ${top.clip} explorer t=${f(top.t)} fight t=${f(top.ts)} x${f(top.speed)} mix ${mix} eyeP table ${f(e.P.x)},${f(e.P.y)},${f(e.P.z)} fight-clock ${f(naive[0])},${f(naive[1])},${f(naive[2])} off ${f(d)} m${old}`)
+}
 
 // ───────────────────────── the fire of his eyes ─────────────────────────
 // His eyes are eyeballs in the model now; the fire burns AROUND each one, never in front of it: a glow on the socket's
@@ -82,6 +203,12 @@ export function quietEyes(q: boolean): void {
 /** the fire of his eyes this frame (`eyes` null: he is nowhere to be seen) */
 export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
   fireT += dt
+  logT += dt
+  if (!clocksSystem) {
+    clocksSystem = true
+    engine.addSystem(runClocks, 0, 'eyeFx-clocks')
+  }
+  const clocked = clocksOn
   if (!eyeFires.length) {
     eyeFires = [0, 1].map(() => {
       const flames = engine.addEntity()
@@ -111,10 +238,33 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     for (const f of eyeFires) park(f.glow)
     return
   }
-  const { fwd, up } = frameOf(eyes)
+  // his eyes where the Explorer draws them (his clips' own clocks, the blend's weights), in his pivot's metres, and
+  // the fire made a child of his pivot: it turns and slides with him in the very frame his model does (the fight's
+  // `eyes`, from its own clock, only if his Animator cannot be read)
+  const b = bossModel()
+  const pivot = b ? Transform.getOrNull(b)?.parent : undefined
+  const pt = pivot !== undefined ? Transform.getOrNull(pivot) : null
+  if (LOG_EYES && pt) oldP = toLocal(eyes.P, pt)
+  // (the clocks stand where the last tick's writes left them; what we place now reaches the Explorer one tick after
+  // those writes did, so one tick on)
+  let shown = clocked && pt ? eyesShown(dt) : null
+  if (TEST_AB && shown) {
+    const top = logClip
+    if (top !== abClip) {
+      abClip = top
+      abOld = !abOld
+      console.log(`[eyefx] AB ${top}: ${abOld ? 'FIGHT clock (as before)' : 'EXPLORER clock (the fix)'}`)
+    }
+    if (abOld) shown = null
+  }
+  const at = shown ?? eyes
+  const parent = shown ? pivot : undefined
+  const { fwd, up } = frameOf(at)
+  const toWorld = (p: Vector3) => (shown && pt ? Vector3.add(pt.position, Vector3.rotate(p, pt.rotation)) : p)
+  const cam = shown && pt ? toLocal(camNow(), pt) : camNow()
   // the embers and smoke that rise off his fire follow his eyes (they were fixed to his body, and stayed behind when
   // his head moved)
-  const mid = Vector3.add(Vector3.lerp(eyes.P, eyes.N, 0.5), Vector3.scale(up, 0.6))
+  const mid = toWorld(Vector3.add(Vector3.lerp(at.P, at.N, 0.5), Vector3.scale(up, 0.6)))
   for (const e of eyeRisers()) {
     const tr = Transform.getMutable(e)
     tr.parent = undefined
@@ -126,7 +276,7 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     return
   }
   const L = LEVELS[flare ? Math.min(3, level + 1) : level]
-  ;[eyes.P, eyes.N].forEach((eye, i) => {
+  ;[at.P, at.N].forEach((eye, i) => {
     const f = eyeFires[i]
     // the glow on the socket's walls, behind the ball, breathing; its colour follows his fire (a write on change)
     const breathe = 0.85 + 0.12 * Math.sin(fireT * 2.3 + i * 1.9) + 0.05 * Math.sin(fireT * 7.1 + i)
@@ -136,10 +286,11 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
       paint(f.glow, TEX('pool'), Color3.create(c.r, c.g * 0.55, c.b * 0.35), 1.1 * L.gk, 0.85)
     }
     const gt = Transform.getMutable(f.glow)
+    if (gt.parent !== parent) gt.parent = parent
     gt.position = Vector3.add(eye, Vector3.scale(fwd, -GLOW_BACK))
     // (a flat glow turned to the camera: seen from the side it would stick out in front of his face, so it shrinks
     // into the socket as the camera goes round to his profile)
-    const toCam = Vector3.normalize(Vector3.subtract(camNow(), eye))
+    const toCam = Vector3.normalize(Vector3.subtract(cam, eye))
     const front = Math.max(0, Math.min(1, (Vector3.dot(fwd, toCam) - 0.15) / 0.6))
     // (and never wider than the socket: a glow bigger than it showed past his skull's outline at the temple, a red
     // blob outside his head in a close shot)
@@ -147,6 +298,7 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     gt.scale = Vector3.create(gs, gs, 1)
     // the flames: born behind and over the ball (all round it at the top), leaving up and out of the socket
     const ft = Transform.getMutable(f.flames)
+    if (ft.parent !== parent) ft.parent = parent
     const behind = L.round > 0 ? -0.2 : -0.15
     ft.position = Vector3.add(eye, Vector3.add(Vector3.scale(fwd, behind), Vector3.scale(up, L.round > 0 ? 0.05 : BALL_R * 0.75)))
     const dir = Vector3.normalize(Vector3.add(up, Vector3.scale(fwd, Math.max(0.06, L.lean))))

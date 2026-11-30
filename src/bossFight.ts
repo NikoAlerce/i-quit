@@ -119,13 +119,13 @@ import { Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { movePlayerTo, triggerEmote } from '~system/RestrictedActions'
 import { DESK, eyeFireLevel, fireModels, flareEyes, hideHeldCigar, setHoldBlaze, quietRisers, flashBoss, mugAtHome, preloadSkullDamage, setEyeFire, setParts, setSkullDamage } from './office'
 import { bossBreath, bossSmoke, breathAt, cigarInHand, runCigar, runJet } from './bossFx'
-import { beams, clearGroove, Eyes, quietEyes, grooveBreak, grooveBurns, grooveTo, prewarmEyeFx, runEyeFire, runGroove } from './eyeFx'
+import { beams, clearGroove, Eyes, quietEyes, grooveBreak, grooveBurns, grooveTo, prewarmEyeFx, runEyeFire, runGroove, socketsShown } from './eyeFx'
 import { sockets, SOCKETS } from './bossSockets'
 import { bodyAt } from './bossBody'
 import { Device, forceMobile } from './device'
 import { tapped, setupTouch, uiTap } from './touch'
 import {
-  burst, crackLight, decal, elevatorLight, felt, showLift, emitterOn, fireOn, flash, laneFire, lay, park, quad, setupFightFx, sfx, shockwave, smokeStretch,
+  burst, crackLight, decal, elevatorLight, felt, holdSfx, showLift, emitterOn, fireOn, flash, laneFire, lay, park, quad, setupFightFx, sfx, shockwave, smokeStretch,
   spotFire, embersAt, heatGlow, splashFire, TEX, warnCloser, warnEmbers, warnLane, warnRing
 } from './fightFx'
 import { cameraKick, cameraPunch, cinematic, endCinematic, followPose, Framing, inCinematic, pinPlayer, rayOf, screenOf, setupFightCam, stageCamera, WIDE_FOV } from './fightCam'
@@ -136,6 +136,7 @@ import {
 import { amDriver, fight, fightW, FightShared, myAddress, myReport, myReportR, positionOf, roster, setupFightNet } from './fightNet'
 import { answerPhone, arena, PHONE, phoneRinging, ringPhone, setupArena } from './arena'
 import { say, setupVoice, VoiceId } from './voice'
+import { volumeClickAt } from './volume'
 import { payBurst, startPayday, stopPayday } from './payday'
 import { duckMusic } from './music'
 import { emitter } from './budget'
@@ -158,7 +159,7 @@ export const FIGHT_SECS = 250
 export const BLOWS = 6
 export const PER_PHASE = 2
 /** the most hearts a player can have (mercy's top level); the HUD's row is made for this many */
-export const MAX_HEARTS = 6
+export const MAX_HEARTS = 10
 export const Fight = {
   state: 'wait' as State,
   phase: 1 as Phase,
@@ -210,6 +211,8 @@ export const Fight = {
   cinematic: false,
   result: '' as '' | 'won' | 'fired',
   clockedOut: '',
+  /** the words pinned over safe spots on the desk (HIDE HERE, RUN HERE): where they fall on the screen (0..1), drawn by the HUD in its own lettering */
+  tags: [] as { x: number; y: number; text: string }[],
   // ── the six-blow fight ──
   phaseHits: 0,
   hitsPerPhase: PER_PHASE,
@@ -276,7 +279,7 @@ const TEST_BOT: Bot | null = null
 /** the bots' players: competent { react: 0.3, jitter: 0.08, aim: 0.6 }; first-timer { react: 0.55, jitter: 0.15,
  *  aim: 1.2 }; casual { react: 0.7, jitter: 0.2, aim: 1.2, miss: 1 / 3, slow: 1.2 } (misses one throw in three, starts
  *  the climb 2.4 s late, the long way, and stops 1.2 s on his arm before the hop onto his skull) */
-type Bot = { react: number; jitter: number; aim: number; name: string; miss?: number; slow?: number }
+type Bot = { react: number; jitter: number; aim: number; name: string; miss?: number; slow?: number; late?: number }
 /** TEST: in the tantrum's hold, a camera close on his neck from in front and to the players' left (false in play) */
 const TEST_NECKCAM = false
 /** TEST: the camera close on his face all the time, from in front or from his left ('' in play) */
@@ -327,11 +330,13 @@ const RAMP = [
  *  tells (his pounds' and sweeps' clips, and the time he holds the aim still); five hearts from the start (every move of his is shown now: more
  *  to survive), a sixth from the 1st loss, from the 2nd a quicker temper (the rage gauge fills faster: he exposes his skull sooner). A win resets it. In a group:
  *  the gentlest owed among the players here (the driver writes it into each run) */
+// (30 Nov, the owner lost four runs out of four: from the first run his tells are 30% longer, the ramp half pulled
+// back, seven hearts and a quicker temper; each loss one heart more, up to ten)
 const KINDNESS = [
-  { pull: 0, tell: 0, hearts: 5, rage: 1 },
-  { pull: 0.15, tell: 0.1, hearts: MAX_HEARTS, rage: 1 },
-  { pull: 0.3, tell: 0.2, hearts: MAX_HEARTS, rage: 1.15 },
-  { pull: 0.45, tell: 0.3, hearts: MAX_HEARTS, rage: 1.3 }
+  { pull: 0.5, tell: 0.3, hearts: 7, rage: 1.15 },
+  { pull: 0.6, tell: 0.35, hearts: 8, rage: 1.2 },
+  { pull: 0.7, tell: 0.4, hearts: 9, rage: 1.3 },
+  { pull: 0.8, tell: 0.45, hearts: MAX_HEARTS, rage: 1.4 }
 ]
 let losses = 0 // this player's lost runs since their last win
 let lossRun = -1 // the last run counted for it (a loss or a win, once each)
@@ -427,11 +432,11 @@ const JUMP_FIGHT = { jumpHeight: 1.6, runJumpHeight: 1.6, doubleJumpHeight: 0 } 
 const COLD_LIFE: Record<Phase, number> = { 1: 11, 2: 12, 3: 12 }
 const BURN_LIFE: Record<Phase, number> = { 1: 6, 2: 7, 3: 9 }
 const TRACK: Record<Phase, number> = { 1: 1.3, 2: 1.15, 3: 0.9 } // seconds a stamp's shadow follows you
-const WAVE_SPEED: Record<Phase, number> = { 1: 5.5, 2: 8, 3: 9.5 } // (phase 1 slow enough to read and jump)
+const WAVE_SPEED: Record<Phase, number> = { 1: 4.7, 2: 6.8, 3: 8 } // (phase 1 slow enough to read and jump)
 /** the beat between a fist landing and its shockwave bursting out */
 const WAVE_BEAT_OUT = 0.8
 const WAVE_GAP: Record<Phase, number> = { 1: 1.2, 2: 1.15, 3: 0.85 }
-const ROLL_SPEED: Record<Phase, number> = { 1: 7.5, 2: 9.5, 3: 11 }
+const ROLL_SPEED: Record<Phase, number> = { 1: 6.4, 2: 8, 3: 9.3 }
 // the scythe (clips scytheL / scytheR, 95 frames): forearm down at 22, dragged 30-60, lifted at 78. Its sleeve lies
 // 0.15-0.26 m over the desk on its underside, 2.3-2.8 m on top: a jump has to be at its height as it passes
 const SCYTHE = { down: 22 / 30, drag: 30 / 30, dragEnd: 60 / 30, lift: 78 / 30, len: 95 / 30, half: 1.1 }
@@ -503,7 +508,7 @@ const LANE_GRACE = 0.2
 const BREATH_SPEED: Record<Phase, number> = { 1: 0.8, 2: 0.8, 3: 0.9 }
 const BREATH_ARC: Record<Phase, number> = { 1: 28, 2: 28, 3: 32 } // the pivot's share of the sweep (his head adds 14.5 each way)
 const LANE_FAR = 42
-const LANE_HALF = 2.6 // half the blast's width (thick: you cannot jump it)
+const LANE_HALF = 1.3 // half the blast's width (thin and low: a jump clears it)
 const BLAST_FROM = 12 // where it burns along the desk from (his mouth is 14.9 m out, 5.4 m up, the stream lands ~5 m on)
 /** what stands on the desk and stops the blast (office.ts `solid`, from the desk's middle): the telephone, the mug, the
  *  lamp's foot; behind each a shadow SHADOW_LEN long is safe, until the cover has taken one blast (then it burns) */
@@ -512,12 +517,14 @@ const COVERS = [
   { x: 12.5, z: 6.8, r: 1.3 },
   { x: -13, z: 1, r: 2.2 }
 ]
-const SHADOW_LEN = 9
+const SHADOW_LEN = 15
+/** the shadows wider than the props that cast them (30 Nov: easy to find, easy to stay in) */
+const SHADOW_W = 1.7
 // cigar (keyed, 190 frames): takes it 39, draws 72-104, blows 122-166, puts it back 183
 const CIGAR = { len: 190 / 30, takes: 39 / 30, draws: 60 / 30, blow: 122 / 30, stop: 166 / 30, back: 183 / 30 }
 const WALL_FROM = -4
 const WALL_TO = -27
-const WALL_HALF_GAP = 4.0
+const WALL_HALF_GAP = 6.5
 // lean (keyed, 120 frames): hands planted 22, skull out 34, laugh 38-92, upright 120
 const LEAN = { len: 120 / 30, hands: 22 / 30, out: 34 / 30, laugh: 38 / 30, back: 96 / 30 }
 const LEAN_SKULL = Vector3.create(0, 3.6, -14.6) // lowest at frame 65: the top at 4.7, the mouth 2.4 m over the desk
@@ -638,7 +645,7 @@ function arenaBounds(on: boolean, p: Vector3) {
 }
 /** after a hit: this long nothing hurts the player again (only that: nothing aims elsewhere, nothing moves them), and
  *  their avatar flickers the while */
-const MERCY = 2 // (seconds: one mistake costs one heart, never two)
+const MERCY = 3 // (seconds: one mistake costs one heart, never two)
 let curSpeed = 1
 let applied = -1
 let frozen = 0
@@ -653,6 +660,21 @@ let burnAt = Vector3.create(DESK.x, DESK.y, DESK.z)
 let burnHurt = 0
 let spotLeft = 0
 let laneHurt = 0
+/** the breath's strip of fire (30 Nov): its half width, length (the desk's depth), speed, how far to the side of the
+ *  target it starts and how far it runs; where it is (from the desk's middle), which way it goes, where it ends */
+const BAND_HALF = 0.8
+const BAND_LEN = 17
+const BAND_SPEED = 2.8
+/** his mouth bowed low in the breath (pivot's metres): the strip starts under it */
+const MOUTH_LOW = Vector3.create(0.05, 0, -15.07)
+/** the turn starts this far (degrees) to one side of his target and runs this far past them */
+const BAND_LEAD_DEG = 14
+const BAND_PAST_DEG = 10
+let bandRate = 8
+let bandX = 0
+let bandDir = 1
+let bandEnd = 0
+let bandOn = false
 let laneSide = 0
 let dir = 1
 let sweepFrom = 0
@@ -735,6 +757,8 @@ const FADE = 0.32
  *  the weights cross; the ashtray's appears or goes then), never seen flying */
 const FADE_SMOKE = 0.9
 let fadeFrom = ''
+/** when play() last wrote a clip (the fight's clock `now`): its reset goes out with that tick's write only */
+let playAt = -1
 let fadeT = 1
 let fadeLen = FADE
 let cigarSwap: boolean | null = null
@@ -749,6 +773,8 @@ function animStates() {
 }
 function play(clip: string, speed = 1, loop = false, from = 0) {
   if (!boss) return
+  // (the reset goes out with this tick's write only: see runFade)
+  playAt = now
   const prev = curClip
   curClip = clip
   curLoop = loop
@@ -792,7 +818,12 @@ function runFade(dt: number) {
     cigarSwap = null
   }
   const w = fadeT * fadeT * (3 - 2 * fadeT)
+  // (the Explorer puts a clip whose state says shouldReset back to its first frame on EVERY write of the Animator, not
+  // only the first: left true, the new clip stood on frame 0 through the whole blend while the fight's clock `ct` ran,
+  // and his fist landed 0.3 s after it hurt. The reset is sent once, with play's own write; every later write clears it)
+  const keepReset = playAt === now
   for (const s of animStates()) {
+    if (!keepReset) s.shouldReset = false
     if (s.clip === curClip) s.weight = w
     else if (s.clip === fadeFrom) {
       s.weight = 1 - w
@@ -855,7 +886,8 @@ const flatDist = (a: Vector3, b: Vector3) => Math.hypot(a.x - b.x, a.z - b.z)
 const onDesk = (p: Vector3) => Math.abs(p.x - DESK.x) < EDGE_X + 0.5 && Math.abs(p.z - DESK.z) < EDGE_Z + 0.5 && p.y > DESK.y - 1
 /** where his eyes are now: the clip he plays, at its own time (src/bossSockets.ts), through the pivot */
 function eyesNow(ahead = 0): Eyes {
-  const q = sockets(curClip, ct + ahead * applied, curLoop).map((a) => world(Vector3.create(a[0], a[1], a[2])))
+  // (his skeleton's real blended pose when src/eyeFx.ts knows it: during a crossfade the beams and hit tests come from where his head is drawn)
+  const q = (socketsShown(ahead) ?? sockets(curClip, ct + ahead * applied, curLoop)).map((a) => world(Vector3.create(a[0], a[1], a[2])))
   return { P: q[0], N: q[1], up: q[2], head: q[3] }
 }
 /** the middle of his skull now (or `ahead` seconds on in his clip), as his clip moves it: between his eyes and the
@@ -1047,6 +1079,14 @@ function hurtPlayer(from: Vector3, power: number, what: string) {
   if (TEST_GOD || safe > 0 || Fight.hearts <= 0 || Fight.down || !fighting()) return
   const p = me()
   if (!p) return
+  // (the first time each of his moves shows in a run it only teaches: the hit shows, no heart is lost)
+  if (fight().seq === teachSeq) {
+    safe = MERCY
+    hurtShow(p, from)
+    hint('CAREFUL! NEXT TIME THAT HURTS', 2.5)
+    console.log(`[fight] hurt by ${what} (${Fight.move}): its first time, no heart lost`)
+    return
+  }
   safe = MERCY
   lastHurtAt = now
   Fight.hearts -= 1
@@ -1561,7 +1601,12 @@ function runSlump(p: Vector3) {
 }
 
 // ───────────────────────── a new run, a new move ─────────────────────────
+/** the moves already shown this run, and the move (by its seq) showing for the first time: it hurts nobody */
+const movesShown = new Set<string>()
+let teachSeq = -1
 function resetLocal() {
+  movesShown.clear()
+  teachSeq = -1
   carrying = false
   deadT = 0
   fightT = 0
@@ -1633,10 +1678,12 @@ function clearMove() {
   if (spotLeft <= 0) {
     emitterOn(spot, false)
     beams(null, DESK, 'off', 0)
+    holdSfx('laser', false)
   }
   emitterOn(wallL, false)
   emitterOn(wallR, false)
   wallOn = false
+  tagsOff()
   Fight.warn = 0
 }
 
@@ -1679,6 +1726,10 @@ function begin() {
   Fight.phaseHits = s.hits - (ph - 1) * PER_PHASE
   step = ['reel', 'tantrum', 'rage', 'rise', 'clock', 'taunt', 'lean', 'intro', 'death'].includes(s.move) ? { m: s.move as Move } : stepOf(ph, s.idx)
   Fight.move = step.m
+  if (!movesShown.has(step.m)) {
+    movesShown.add(step.m)
+    teachSeq = s.seq
+  }
   const sp = SPEED[ph]
   const p = targetPos()
   yawRate = 5
@@ -1698,6 +1749,13 @@ function begin() {
       Fight.hitFlash = Math.max(Fight.hitFlash, 0.3)
       Fight.round = s.loop
       play('hit', 1)
+      // a heart back with every stomp (30 Nov: the phases alone gave too few)
+      if (Fight.hearts < Fight.maxHearts && !Fight.down) {
+        Fight.hearts += 1
+        const rh = myReport()
+        if (rh) rh.hearts = Fight.hearts
+        hint('+1 HEART', 2)
+      }
       const sk = skullNow()
       burst(sk, 'embers', 1.2)
       flash(sk, 9)
@@ -1769,6 +1827,9 @@ function begin() {
     case 'roll': {
       const n = step.n ?? 1
       const side = rng() < 0.5 ? 1 : -1
+      // (a cart rolling: once per rack, never stacked)
+      holdSfx('roll', false)
+      holdSfx('roll', true, 0.7)
       yawTo = 0
       slideTo = 0
       // the first roll after the lesson is his mug: he swats it off its place at the player, it rolls and stays there
@@ -1872,15 +1933,19 @@ function begin() {
       yawTo = sweepFrom
       yawRate = 3
       laneHurt = 0
-      // (one instruction: the move's own cue says to get behind cover)
+      // (the move's own cue, and in plain words: hide behind a prop, in its green shadow; he holds his breath 1.6 s
+      // first, so the warning lasts over 3 s)
+      hint(touch() ? 'JUMP THE FLAME!' : 'JUMP THE FLAME! (SPACE)', 4.5)
       play('breath', BREATH_SPEED[ph])
+      holdFor = 1.6
       go('windup')
       return
     case 'smoke':
       yawTo = 0
       wallOn = false
       voice('smokebreak')
-      teach('smoke', 'FIND THE GAP!', 3)
+      hint('GET TO THE CLEAR SIDE!', 4.5)
+      smokeIn = 0
       play('cigar', 1)
       go('windup')
       return
@@ -2363,6 +2428,10 @@ let scytheHit = false
 let scytheSide = 0
 let scytheSd: number | null = null
 let scythePass = Infinity
+/** when the breath's band passes the player (s), Infinity when it will not; did it touch them this pass */
+let breathPass = Infinity
+let bandIn = false
+let bandHit = false
 function runSweep(dt: number, p: Vector3) {
   const S = SCYTHE
   const u = clamp((ct - S.drag) / (S.dragEnd - S.drag), 0, 1)
@@ -2461,7 +2530,8 @@ function runSpot(dt: number, p: Vector3, tgt: Vector3, burning: boolean) {
   // (phase 3's no faster than 6.3 m/s: with his pens rolling at the same time a runner must still get away)
   // (while his pens roll too, slower: you jump them and run from it at once)
   // (his eyes' own move: a slow sweep a walking player gets out of; with his pens or as a hunter, faster)
-  const speed = (step.m === 'eyes' ? 3.6 : step.m === 'roll' ? 4.6 : Fight.phase === 3 ? 6.3 : 6) * ramp().beam
+  // (slower than a walk by a wide margin: 30 Nov)
+  const speed = (step.m === 'eyes' ? 2.5 : step.m === 'roll' ? 3.2 : Fight.phase === 3 ? 4.4 : 4.2) * ramp().beam
   const dx = tgt.x - burnAt.x
   const dz = tgt.z - burnAt.z
   const n = Math.hypot(dx, dz)
@@ -2479,6 +2549,8 @@ function runSpot(dt: number, p: Vector3, tgt: Vector3, burning: boolean) {
   const aiming = step.m === 'eyes' ? !burning && (EYES_AT - ct) / Math.max(0.1, SPEED[Fight.phase]) < AIM_T : spotAge < AIM_T
   const fire = burning && !(step.m !== 'eyes' && spotAge < AIM_T)
   beams(eyesNow(), burnAt, spotLeft <= 0 ? 'off' : fire ? 'fire' : aiming ? 'aim' : 'off', dt)
+  // (the laser's hum while they burn)
+  holdSfx('laser', spotLeft > 0 && fire, 0.55, true)
   if (fire && !spotOn) {
     spotOn = true
     emitterOn(spot, true)
@@ -2557,10 +2629,46 @@ function shelter(p: Vector3, src: Vector3): number {
     const along = (cx - src.x) * ux + (cz - src.z) * uz
     if (along <= 0 || along >= len) continue
     const off = Math.abs((cx - src.x) * uz - (cz - src.z) * ux)
-    if (off < c.r && len - along < SHADOW_LEN) return i
+    if (off < c.r * SHADOW_W && len - along < SHADOW_LEN) return i
   }
   return -1
 }
+// ── words pinned over the safe spots on the desk: HIDE HERE behind each cover from his breath, on its far side from
+// the blast; RUN HERE over the clean third in his smoke. The HUD draws them in the game's own lettering, at the spot's
+// place on the screen (the follow camera's pose) ──
+const tagSlots: ({ x: number; y: number; text: string } | null)[] = []
+function safeTag(i: number, at: Vector3 | null, text: string) {
+  while (tagSlots.length <= i) tagSlots.push(null)
+  if (!at) tagSlots[i] = null
+  else {
+    const pose = followPose()
+    const sp = screenOf(pose.at, pose.look, at, WIDE_FOV, scrAspect())
+    tagSlots[i] = sp.z > 0 && sp.x > 0.02 && sp.x < 0.98 && sp.y > 0.02 && sp.y < 0.98 ? { x: sp.x, y: sp.y, text } : null
+  }
+  Fight.tags = tagSlots.filter((t): t is { x: number; y: number; text: string } => !!t)
+}
+function tagsOff() {
+  for (let i = 0; i < tagSlots.length; i++) tagSlots[i] = null
+  Fight.tags = []
+}
+/** HIDE HERE behind each cover still standing, on the side away from the blast's source */
+function tagCovers(src: Vector3) {
+  COVERS.forEach((c0, i) => {
+    const c = coverAt(i)
+    if (scorched.has(i) || c.r === 0) return safeTag(i, null, '')
+    const cx = DESK.x + c.x
+    const cz = DESK.z + c.z
+    const dx = cx - src.x
+    const dz = cz - src.z
+    const d = Math.hypot(dx, dz) || 1
+    const back = c.r + 2.2
+    const at = Vector3.create(cx + (dx / d) * back, DESK.y + 3.2, cz + (dz / d) * back)
+    safeTag(i, at, 'HIDE HERE')
+    if (!tagsLogged) console.log(`[fight] hide here ${i} at ${xyz(Vector3.create(at.x, DESK.y, at.z))}`)
+  })
+  tagsLogged = true
+}
+let tagsLogged = false
 /** lay each cover's shadow on the desk, pointing away from the blast's source (green: safe) */
 function layShadows(src: Vector3) {
   COVERS.forEach((c0, i) => {
@@ -2570,7 +2678,7 @@ function layShadows(src: Vector3) {
     const cz = DESK.z + c.z
     const a = Math.atan2(cx - src.x, cz - src.z)
     const mid = SHADOW_LEN / 2 + c.r * 0.6
-    lay(coverFx[i], cx + Math.sin(a) * mid, cz + Math.cos(a) * mid, c.r * 2, SHADOW_LEN, (a * 180) / Math.PI, 0.085)
+    lay(coverFx[i], cx + Math.sin(a) * mid, cz + Math.cos(a) * mid, c.r * 2 * SHADOW_W, SHADOW_LEN, (a * 180) / Math.PI, 0.2)
   })
 }
 const scorched = new Set<number>()
@@ -2579,80 +2687,94 @@ const sheltered = new Set<number>()
 
 function runBreath(dt: number, p: Vector3) {
   if (ct < BREATH.on) {
-    Fight.warn = ct / BREATH.on
+    Fight.warn = Math.max(0.05, ct / BREATH.on)
     layLane(sweepFrom)
-    layShadows(blastFrom(yaw))
     return
   }
-  if (ct < BREATH.off) {
-    if (!landed) {
-      landed = true
-      Fight.warn = 0
-      hide(lane)
-      if (boss) bossBreath(boss, true)
-      fireOn(laneFireE, true)
-      fireOn(splash, true)
-      felt('fire', 1, 0.95)
-      shake(0.3)
-      laneSide = 0
-      sheltered.clear()
-      go('strike')
+  // THE BURN (30 Nov, the owner: out of his mouth, flush with the desk, slow): his head bowed to the desk, a strip of
+  // fire from under his mouth along the wood out to the front edge, BAND_HALF each side, and he turns his head with
+  // it like a clock hand, slowly (about BAND_SPEED m/s where his target stands), one pass: jump it as it arrives (feet
+  // over 0.45 m clear it). He holds his breathing pose while it runs.
+  if (!landed) {
+    landed = true
+    Fight.warn = 0
+    hide(lane)
+    fireOn(laneFireE, true)
+    if (boss) bossBreath(boss, true)
+    felt('fire', 1, 0.95)
+    shake(0.3)
+    laneHurt = 0
+    const tp = targetPos()
+    const at = aim(MOUTH_LOW, tp).yaw
+    bandDir = at >= yaw ? 1 : -1
+    bandX = clamp(at - bandDir * BAND_LEAD_DEG, -YAW_MAX, YAW_MAX)
+    bandEnd = clamp(at + bandDir * BAND_PAST_DEG, -YAW_MAX, YAW_MAX)
+    const dist = Math.max(10, Math.hypot(tp.x - pivotPos().x, tp.z - pivotPos().z))
+    bandRate = ((BAND_SPEED / dist) * 180) / Math.PI
+    bandOn = true
+    go('strike')
+  }
+  if (bandOn) {
+    holdFor = Math.max(holdFor, 0.05)
+    bandX += bandDir * bandRate * dt
+    yawTo = bandX
+    yaw = bandX
+    blastYaw = bandX
+    // the flame on the wood: from under his mouth out to the desk's edge, along his facing
+    const near = -MOUTH_LOW.z
+    const far = Math.max(near + 4, deskEnd(bandX))
+    const r = (bandX * Math.PI) / 180
+    const piv = pivotPos()
+    const mid = (near + far) / 2
+    const tr = Transform.getMutable(laneFireE)
+    tr.position = Vector3.create(piv.x - Math.sin(r) * mid, DESK.y + 0.36, piv.z - Math.cos(r) * mid)
+    tr.rotation = Quaternion.fromEulerDegrees(0, bandX, 0)
+    lay(heat, piv.x - Math.sin(r) * mid, piv.z - Math.cos(r) * mid, BAND_HALF * 1.6, far - near, bandX, 0.11)
+    // the hit: feet low inside the strip
+    const l = inLane(p, bandX)
+    const inLen = l.along > near - 1 && l.along < far + 1
+    const inBand = inLen && Math.abs(l.across) < BAND_HALF
+    // (when it will reach the player: the test player jumps it like a shockwave; across shrinks as he turns toward them)
+    const sweep = ((bandRate * Math.PI) / 180) * Math.max(1, l.along)
+    const after = inLane(p, bandX + bandDir * 0.5)
+    const coming = Math.abs(after.across) < Math.abs(l.across)
+    breathPass = inLen && (coming || inBand) ? Math.max(0, (Math.abs(l.across) - BAND_HALF) / Math.max(0.5, sweep)) : Infinity
+    if (inBand && !bandIn) bandIn = true
+    if (!inBand && bandIn) {
+      bandIn = false
+      console.log(`[fight] breath: ${bandHit ? 'hit' : 'cleared by jump'} (feet ${(p.y - DESK.y).toFixed(2)} m)`)
+      bandHit = false
     }
-    breathAt(ct)
-    const k = (ct - BREATH.on) / (BREATH.off - BREATH.on)
-    yawTo = sweepFrom + dir * 2 * Math.abs(sweepFrom) * k
-    yaw = yawTo
-    // the blast's own direction: the pivot's turn plus his head's, 14.5 degrees each way in the clip
-    blastYaw = yaw + 14.5 - 29 * k
-    {
-      // the flames along the desk follow the blast's own direction (his head turns inside the pivot's turn)
-      const a = 14.5 - 29 * k
-      const r = (a * Math.PI) / 180
-      const mid = (BLAST_FROM + LANE_FAR) / 2
-      const tr = Transform.getMutable(laneFireE)
-      tr.position = Vector3.create(-Math.sin(r) * mid, 0.4, -Math.cos(r) * mid)
-      tr.rotation = Quaternion.fromEulerDegrees(0, a, 0)
-      // it splashes where the stream meets the desk, thrown on along it
-      const sp = Transform.getMutable(splash)
-      sp.position = Vector3.create(-Math.sin(r) * 25, 0.5, -Math.cos(r) * 25)
-      sp.rotation = Quaternion.multiply(Quaternion.fromEulerDegrees(0, a, 0), Quaternion.fromEulerDegrees(-12, 180, 0))
-    }
-    const src = blastFrom(blastYaw)
-    layShadows(src)
-    {
-      const r = (yaw * Math.PI) / 180
-      const piv = pivotPos()
-      const d = (BLAST_FROM + LANE_FAR) / 2
-      const rb = (blastYaw * Math.PI) / 180
-      lay(heat, piv.x - Math.sin(rb) * d, piv.z - Math.cos(rb) * d, LANE_HALF * 3, LANE_FAR - BLAST_FROM, blastYaw, 0.11)
-    }
-    // the blast: a thick tongue of fire along the desk; only cover stops it (a jump does not clear it)
-    const l = inLane(p, blastYaw)
-    const cover = shelter(p, src)
-    if (l.along > BLAST_FROM - 1 && l.along < LANE_FAR && Math.abs(l.across) < LANE_HALF && p.y < DESK.y + 3) {
-      if (cover >= 0) sheltered.add(cover)
-      else {
-        laneHurt += dt
-        if (laneHurt > LANE_GRACE) {
-          laneHurt = 0
-          const r = (yaw * Math.PI) / 180
-          const sgn = Math.sign(l.across || 1)
-          hurtPlayer(Vector3.create(p.x - Math.cos(r) * sgn * 3, 0, p.z + Math.sin(r) * sgn * 3), 0.9, 'breath')
-        }
+    if (inBand && p.y < DESK.y + 0.45) {
+      laneHurt += dt
+      if (laneHurt > LANE_GRACE) {
+        laneHurt = 0
+        bandHit = true
+        const sgn = Math.sign(l.across || 1)
+        hurtPlayer(Vector3.create(p.x - Math.cos(r) * sgn * 3, 0, p.z + Math.sin(r) * sgn * 3), 0.9, 'breath')
       }
     } else laneHurt = 0
+    // scorched wood behind it
     decalEvery -= dt
     if (decalEvery <= 0) {
-      decalEvery = 0.12
-      const r = (yaw * Math.PI) / 180
-      const d = BLAST_FROM + Math.random() * (LANE_FAR - BLAST_FROM - 8)
-      const piv = pivotPos()
+      decalEvery = 0.25
+      const d = near + Math.random() * (far - near)
       const x = piv.x - Math.sin(r) * d
       const z = piv.z - Math.cos(r) * d
-      if (Math.abs(x - DESK.x) < EDGE_X - 1 && Math.abs(z - DESK.z) < EDGE_Z - 1) decal('scorch', x, z, 4 + Math.random() * 2, 30)
+      if (Math.abs(x - DESK.x) < EDGE_X - 1 && Math.abs(z - DESK.z) < EDGE_Z - 1) decal('scorch', x, z, 2.5 + Math.random() * 1.5, 30)
+    }
+    if ((bandDir > 0 && bandX >= bandEnd) || (bandDir < 0 && bandX <= bandEnd)) {
+      bandOn = false
+      fireOn(laneFireE, false)
+      if (boss) bossBreath(boss, false)
+      hide(heat)
+      breathPass = Infinity
+      yawTo = 0
     }
     return
   }
+  if (ct < BREATH.off) return
+  breathPass = Infinity
   if (landed) {
     landed = false
     if (boss) bossBreath(boss, false)
@@ -2660,6 +2782,7 @@ function runBreath(dt: number, p: Vector3) {
     fireOn(splash, false)
     hide(heat)
     for (const e of coverFx) hide(e)
+    tagsOff()
     // (a cover that took the blast is scorched black, but still shelters: there is not much on the desk)
     for (const i of sheltered) {
       const c = coverAt(i)
@@ -2671,62 +2794,84 @@ function runBreath(dt: number, p: Vector3) {
   if (ct >= BREATH.len) done = true
 }
 
+let smokeIn = 0
+/** THE SMOKE (30 Nov, the owner: "you cannot tell where it hurts"): a third of the arena, read from his look. From the
+ *  start he turns to the side he will blow at (the third where his target stands) and a faint haze gathers there; at
+ *  the blow thick smoke fills only that third, from the front of the desk to the back, lingers 3 s and thins. It hurts
+ *  only inside that third (after 0.6 s in it): the cloud's sprites are kept inside it, so what you see is what hurts */
+const SECTOR_HALF = SIDE_X / 2
+let sectorX = 0
+let smokeT = 0
+function smokeCloud(alpha: number, rate: number, max: number, s0: number, s1: number) {
+  const half = touch() ? 0.5 : 1
+  const big = touch() ? 1.35 : 1
+  const r = Math.max(s0, s1) * big * 0.5
+  return {
+    active: false, loop: true, rate: rate * half, maxParticles: Math.round(max * half), lifetime: 2.6, gravity: 0,
+    simulationSpace: PBParticleSystem_SimulationSpace.PSS_LOCAL,
+    // (the box shrunk by a sprite's half size: the cloud's soft edge is the sector's edge)
+    shape: ParticleSystem.Shape.Box({ size: Vector3.create(Math.max(1, 2 * (SECTOR_HALF - r)), 2.2, Math.max(1, BACK_Z - FRONT_Z - 2 * r)) }),
+    initialVelocitySpeed: { start: 0.1, end: 0.5 }, additionalForce: Vector3.create(0, 0.25, 0),
+    initialSize: { start: s0 * big, end: s1 * big }, sizeOverTime: { start: 0.8, end: 1.15 },
+    initialRotation: Quaternion.fromEulerDegrees(0, 0, 0), rotationOverTime: Quaternion.fromEulerDegrees(0, 0, 25),
+    initialColor: { start: Color4.create(0.46, 0.42, 0.38, alpha), end: Color4.create(0.36, 0.34, 0.32, alpha) },
+    colorOverTime: { start: Color4.create(1, 1, 1, 1), end: Color4.create(0.8, 0.8, 0.82, 0) },
+    texture: { src: TEX('smokepuff') }, spriteSheet: { tilesX: 4, tilesY: 4, framesPerSecond: 16 / 2.6 },
+    blendMode: PBParticleSystem_BlendMode.PSB_ALPHA, billboard: true
+  }
+}
 function runSmoke(dt: number, p: Vector3) {
   const speed = 1
   if (ct >= CIGAR.takes && ct - dt * speed < CIGAR.takes) cigarInHand(true)
-  if (ct >= CIGAR.draws && !wallOn && !landed) {
+  // the tell: he turns to the third of the desk where his target stands; a faint haze gathers over it
+  if (!wallOn && !landed) {
     wallOn = true
-    const piv = pivotPos()
-    const side = rng() < 0.5 ? -1 : 1
     const tp = targetPos()
-    let g = tp.x - DESK.x + side * (7 + rng() * 6)
-    if (Math.abs(g) > EDGE_X - 6) g = tp.x - DESK.x - side * (7 + rng() * 6)
-    gapX = clamp(g, -EDGE_X + 6, EDGE_X - 6)
-    wallZ = piv.z + WALL_FROM
-    const left = gapX - WALL_HALF_GAP - 3 + (EDGE_X + 3)
-    const right = EDGE_X + 3 - (gapX + WALL_HALF_GAP + 3)
-    Transform.getMutable(wall).position = Vector3.create(DESK.x, DESK.y + 2.2, wallZ)
-    Transform.getMutable(wallL).position = Vector3.create(-(EDGE_X + 3) + left / 2, 0, 0)
-    Transform.getMutable(wallR).position = Vector3.create(gapX + WALL_HALF_GAP + 3 + right / 2, 0, 0)
-    smokeStretch(wallL, left)
-    smokeStretch(wallR, right)
-    emitterOn(wallL, true)
+    // (30 Nov, the owner: a lot of smoke on one half of the desk, none on the other: the half his target stands in)
+    const s = tp.x >= DESK.x ? 1 : -1
+    sectorX = s * SECTOR_HALF
+    // (gapX: the clear half, where the bot goes)
+    gapX = -s * SECTOR_HALF
+    const cz = (FRONT_Z + BACK_Z) / 2
+    Transform.getMutable(wall).position = Vector3.create(DESK.x + sectorX, DESK.y + 1.4, cz)
+    Transform.getMutable(wallL).position = Vector3.Zero()
+    Transform.getMutable(wallR).position = Vector3.Zero()
+    emitter(wallL, smokeCloud(1, 140, 300, 10, 14))
+    emitter(wallR, smokeCloud(0.4, 10, 26, 6, 8))
     emitterOn(wallR, true)
-    console.log(`[fight] smoke gap at ${(DESK.x + gapX).toFixed(1)}`)
+    yawTo = clamp(aim(IDLE_SKULL, Vector3.create(DESK.x + sectorX, DESK.y, cz)).yaw * 1.4, -30, 30)
+    yawRate = 2
+    smokeT = 0
+    smokeIn = 0
+    // (the first time a longer tell)
+    if (fight().seq === teachSeq) holdFor = 1
+    console.log(`[fight] smoke over the third at ${(DESK.x + sectorX).toFixed(1)} (+-${SECTOR_HALF.toFixed(1)}), clean at ${(DESK.x + gapX).toFixed(1)}`)
   }
-  if (wallOn && !landed) Fight.warn = Math.min(1, Math.max(0, (ct - CIGAR.draws) / (CIGAR.blow - CIGAR.draws)))
+  if (!landed) Fight.warn = Math.min(1, Math.max(0.05, ct / CIGAR.blow))
   if (ct >= CIGAR.blow && !landed) {
     landed = true
     Fight.warn = 0
     sfx('smoke', world(Vector3.create(0, 10, -5)), 1)
-    yawTo = -40
-    yaw = -40
+    emitterOn(wallR, false)
+    emitterOn(wallL, true)
+    if (boss) bossSmoke(boss, true)
     go('strike')
   }
-  if (landed && ct < CIGAR.stop) {
-    const k = (ct - CIGAR.blow) / (CIGAR.stop - CIGAR.blow)
-    yawTo = -40 + 80 * k
-    yaw = yawTo
-    const gapAng = angOf(gapX, -(pivotPos().z - (DESK.z - 2)))
-    if (boss) bossSmoke(boss, Math.abs(wrap(180 + yaw - gapAng)) > 9)
-  }
-  if (landed && ct >= CIGAR.stop && ct - dt * speed < CIGAR.stop) {
-    if (boss) bossSmoke(boss, false)
-    yawTo = 0
-  }
-  if (ct >= CIGAR.back && ct - dt * speed < CIGAR.back) cigarInHand(false)
   if (landed && wallOn) {
-    wallZ -= (Fight.phase === 3 ? 7 : 6) * dt
-    Transform.getMutable(wall).position = Vector3.create(DESK.x, DESK.y + 2.2, wallZ)
-    const inGap = Math.abs(p.x - (DESK.x + gapX)) < WALL_HALF_GAP + 0.6
-    if (!inGap && Math.abs(p.z - wallZ) < 1.4 && p.y < DESK.y + 4.5) hurtPlayer(Vector3.create(p.x, 0, wallZ + 3), 1, 'smoke')
-    if (wallZ < pivotPos().z + WALL_TO) {
+    smokeT += dt
+    if (smokeT >= 2.2 && smokeT - dt < 2.2 && boss) bossSmoke(boss, false)
+    if (smokeT >= 3 && smokeT - dt < 3) emitterOn(wallL, false)
+    const inSector = Math.abs(p.x - (DESK.x + sectorX)) < SECTOR_HALF && p.z > FRONT_Z - 1.5 && p.z < BACK_Z + 1.5 && p.y < DESK.y + 5
+    smokeIn = inSector && smokeT < 4 ? smokeIn + dt : 0
+    if (smokeIn > 0.6) hurtPlayer(Vector3.create(DESK.x + sectorX, DESK.y + 2, p.z), 1, 'smoke')
+    if (smokeT > 4.3) {
       wallOn = false
-      emitterOn(wallL, false)
-      emitterOn(wallR, false)
+      tagsOff()
+      yawTo = 0
     }
   }
-  if (ct >= CIGAR.len && !wallOn) done = true
+  if (ct >= CIGAR.back && ct - dt * speed < CIGAR.back) cigarInHand(false)
+  if (landed && !wallOn) done = true
 }
 
 // ───────────────────────── the beginning ─────────────────────────
@@ -2780,7 +2925,7 @@ function runIntro(dt: number) {
   const at = (x: number) => t >= x && t - dt < x
   const k = world(IDLE_SKULL)
   // (a click after the first two seconds skips to the fight; the stakes still show)
-  if (!introSkip && t > 2 && t < STORY.end && (inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped())) {
+  if (!introSkip && t > 2 && t < STORY.end && screenClick()) {
     introSkip = true
     console.log(`[fight] opening skipped at ${t.toFixed(1)} s${tapped() ? ' (a tap on the screen)' : ''}`)
     if (Fight.stakes <= 0) Fight.stakes = Fight.stakesMax = 2.6
@@ -2957,8 +3102,8 @@ function runEnding(dt: number) {
   }
   if (t >= 4.2) cheer(dt)
   if (t >= 6.6 && t - dt < 6.6) say('you-win', '', true)
-  // the card over the shot (the shot holds until you ask again)
-  if (t >= 8.4) {
+  // the card over the shot (the shot holds until you ask again), once the payout and the first rain have played
+  if (t >= 12) {
     Fight.cinematic = false
     hint('', 0)
     go('won')
@@ -2994,6 +3139,16 @@ function cheer(dt: number) {
   if (cheerT > 0) return
   cheerT = 2.6
   void triggerEmote({ predefinedEmote: CHEERS[cheerN++] })
+}
+let clickAtMs = -1
+/** a click anywhere (or a tap) that was not on the volume controls: taken a beat late, once their own handler has had
+ *  the chance to mark the same press as theirs (src/volume.ts) */
+function screenClick(): boolean {
+  if (inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped()) clickAtMs = Date.now()
+  if (clickAtMs < 0 || Date.now() - clickAtMs < 150) return false
+  const onVolume = Math.abs(volumeClickAt() - clickAtMs) < 500
+  clickAtMs = -1
+  return !onVolume
 }
 /** asked again (a click on the card, or the bot): the lobby again; once only until the lobby shows */
 let askedAgain = false
@@ -3264,7 +3419,8 @@ export function setupBossFight() {
   closers = [warnCloser(), warnCloser()]
   embersFx = [warnEmbers(), warnEmbers()]
   // the cover's shadows (green: safe from the blast)
-  coverFx = COVERS.map(() => quad(TEX('pool'), Color3.create(0.3, 0.55, 1), 0.5, 0.8))
+  // (bright green: 30 Nov, the blue-grey shadows were not seen)
+  coverFx = COVERS.map(() => quad(TEX('pool'), Color3.create(0.25, 1, 0.35), 1.3, 0.9))
   pinRing = quad(TEX('closer'), Color3.create(1, 0.8, 0.35), 4, 1)
   downRings = [0, 1, 2, 3].map(() => quad(TEX('closer'), Color3.create(0.5, 1, 0.55), 3, 1))
   heat = heatGlow()
@@ -3307,8 +3463,9 @@ export function setupBossFight() {
   scytheLane = warnLane()
   scytheFan = [0, 1, 2, 3, 4].map(() => warnLane())
   laneFireE = engine.addEntity()
-  Transform.create(laneFireE, { parent: pivot, position: Vector3.create(0, 0.4, -(BLAST_FROM + LANE_FAR) / 2) })
-  laneFire(laneFireE, LANE_FAR - BLAST_FROM, LANE_HALF * 1.4)
+  Transform.create(laneFireE, { position: Vector3.create(DESK.x, DESK.y - 40, DESK.z) })
+  // (the breath's band: as wide as it hurts, knee-high)
+  laneFire(laneFireE, 24, BAND_HALF, 0.12)
   // the shock of his sweep: splinters and dust thrown up along a line from under him to the desk's edge
   scythe = engine.addEntity()
   Transform.create(scythe, { parent: pivot, position: Vector3.create(0, 0.5, -19) })
@@ -3645,7 +3802,7 @@ function follow(dt: number, p: Vector3) {
     }
     lobbyShot(true)
     // (one click anywhere starts the night: the title says so; on a phone, a tap anywhere on the screen)
-    const click = inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped()
+    const click = screenClick()
     if (!waitClicked && (click || (TEST_BOT && now - waitSince > 3))) {
       waitClicked = true
       const r = myReport()
@@ -3705,7 +3862,7 @@ function follow(dt: number, p: Vector3) {
       cheer(dt)
       payFlicks()
       // (a click anywhere, or a tap, asks again: the lobby)
-      const click = inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped()
+      const click = screenClick()
       if (click && t > 1.5) anotherNight()
     }
     return
@@ -3834,12 +3991,12 @@ function follow(dt: number, p: Vector3) {
     const sp = SPEED[Fight.phase]
     const poundPass = (step.m === 'slam' || step.m === 'stamp') && !landed && ct > 0.2 && flatDist(p, stampAt) < POUND_R + 1 ? Math.max(0, (POUND.at - ct) / sp) : Infinity
     // (the bot jumps only what a jump clears: rollers, shockwaves, his arm)
-    const pass = TEST_BOT ? Math.min(jumpPass(p), scythePass) : Math.min(nextPass(p), scythePass, poundPass)
+    const pass = TEST_BOT ? Math.min(jumpPass(p), scythePass, breathPass) : Math.min(nextPass(p), scythePass, poundPass, breathPass)
     // (the bot: it has seen the thing coming for its reaction time, and its timing is off by up to its jitter)
     if (pass < 99 && botSeen < 0) botSeen = now
     if (pass >= 99) botSeen = -1
     const seenLong = !TEST_BOT || (botSeen >= 0 && now - botSeen >= TEST_BOT.react)
-    const lead = JUMP_APEX_T + (TEST_BOT ? botErr : TEST_AUTOJUMP === 'early' ? TEST_JITTER : TEST_AUTOJUMP === 'late' ? -TEST_JITTER : 0)
+    const lead = JUMP_APEX_T + (TEST_BOT ? botErr - (TEST_BOT.late ?? 0) : TEST_AUTOJUMP === 'early' ? TEST_JITTER : TEST_AUTOJUMP === 'late' ? -TEST_JITTER : 0)
     // (the bot's feet must have settled on the desk first: a jump asked in the very frame it lands is swallowed by
     // the landing, which a person's jump key is not)
     if (TEST_BOT) botGround = p.y < DESK.y + 0.15 && Math.abs(p.y - botPrevY) < 0.01 ? botGround + dt : 0
@@ -4137,7 +4294,7 @@ function botWalk(p: Vector3, goal: Vector3, dt: number, onY?: number): string {
 // asked JUMP_APEX_T before the thing passes)
 const BOT_PLAN = 0.25 + 0.52
 function botSoon(p: Vector3): number {
-  let t = Math.min(jumpPass(p), scythePass)
+  let t = Math.min(jumpPass(p), scythePass, breathPass)
   const wv = WAVE_SPEED[Fight.phase] * ramp().wave
   if ((step.m === 'slam' || (step.m === 'stamp' && stampLocked && stampFar > 0)) && !landed) {
     const land = Math.max(0, (POUND.at - ct) / Math.max(0.1, curSpeed))

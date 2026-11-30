@@ -118,6 +118,7 @@ export function setupOffice() {
     rotation: Quaternion.fromEulerDegrees(0, 180, 0)
   })
   GltfContainer.create(boss, { src: 'assets/models/boss.glb' })
+  bossE = boss
   Animator.create(boss, {
     states: [...BOSS_CLIPS, ...VILLAIN_CLIPS].map((clip) => ({ clip, playing: clip === 'idle', loop: !!LOOPS[clip], weight: 1, speed: 1 }))
   })
@@ -353,6 +354,9 @@ export function flashBoss(secs: number): void {
   flashWant = true
 }
 
+let bossE: Entity | null = null
+/** his model's entity (src/eyeFx.ts reads the clips his Animator plays, and puts his eyes' fire under his pivot) */
+export const bossModel = (): Entity | null => bossE
 let deskCigar: Entity | null = null
 /** the set's models by name (set-desk, set-lamp, set-props, ...): src/arena.ts dims them when the lamp goes out */
 export const setParts: Record<string, Entity> = {}

@@ -5,6 +5,7 @@
 import { AudioSource, engine, Entity, Transform } from '@dcl/sdk/ecs'
 import { DESK } from './office'
 import { Fight } from './bossFight'
+import { Volume } from './volume'
 
 type Track = 'calm' | 'fight' | 'rage'
 const LEVEL: Record<Track, number> = { calm: 0.5, fight: 0.62, rage: 0.7 }
@@ -16,6 +17,7 @@ let playing: Track | '' = ''
 /** a short duck of the music (a pound landing, a stomp, being hurt): to 45% for 0.35 s, eased back */
 let duckLeft = 0
 let duckK = 1
+let masterSeen = 1
 export function duckMusic(secs = 0.35): void {
   duckLeft = Math.max(duckLeft, secs)
 }
@@ -37,8 +39,11 @@ export function setupMusic(): void {
   engine.addSystem((dt) => {
     const wasDucked = duckLeft > 0
     duckLeft = Math.max(0, duckLeft - dt)
-    duckK = duckLeft > 0 ? 0.45 + 0.55 * Math.max(0, 1 - duckLeft / 0.35) ** 2 : 1
-    if (duckLeft > 0 || wasDucked) for (const k of ['calm', 'fight', 'rage'] as Track[]) {
+    // (and the player's MUSIC level, src/volume.ts)
+    duckK = (duckLeft > 0 ? 0.45 + 0.55 * Math.max(0, 1 - duckLeft / 0.35) ** 2 : 1) * Volume.music
+    const masterMoved = Volume.music !== masterSeen
+    masterSeen = Volume.music
+    if (duckLeft > 0 || wasDucked || masterMoved) for (const k of ['calm', 'fight', 'rage'] as Track[]) {
       if (players[k] && volume[k] > 0) AudioSource.getMutable(players[k]).volume = volume[k] * duckK
     }
     const want = wanted()

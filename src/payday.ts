@@ -17,13 +17,14 @@
 // Every picture is drawn by tools/make_bill.py. Materials are emissive on black, as everything in this office (the
 // Explorer draws no scene light, see src/office.ts).
 import {
-  AudioSource, engine, Entity, Material, MaterialTransparencyMode, MeshRenderer, ParticleSystem,
+  AudioSource, removeEntityWithChildren, engine, Entity, Material, MaterialTransparencyMode, MeshRenderer, ParticleSystem,
   PBParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_SimulationSpace, Transform
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { dropEmitter, emitter, emitterOn } from './budget'
 import { Device } from './device'
 import { DESK } from './office'
+import { Volume } from './volume'
 
 /** test only: start the payday a few seconds after the scene starts, and again every TEST_EVERY seconds */
 const TEST_PAYDAY = false
@@ -81,13 +82,14 @@ type Coin = {
   e: Entity; release: number; mode: 0 | 1 | 2 | 3 // waiting, flying, settling, resting
   lift: number; p: Vector3.MutableVector3; v: Vector3.MutableVector3; spin: number; spinRate: number; bounces: number; t: number; yaw: number; lvl: number; matAt: number
 }
-type Pile = { e: Entity; x: number; z: number; y: number; size: number; yaw: number; start: number; grow: number; s: number }
 
 let running = false
 let t = 0
 let heroes: Hero[] = []
 let coins: Coin[] = []
-let piles: Pile[] = []
+let heaps: Heap[] = []
+let bundles: Bundle[] = []
+let singles: Single[] = []
 let emitters: Entity[] = []
 let voices: Entity[] = []
 let rain: { wide: Entity; near: Entity; fountain: Entity; dust: Entity | null; haze: Entity } | null = null
@@ -119,12 +121,7 @@ function groundAt(x: number, z: number): number | null {
   const top = deskTop(x, z)
   if (top === null) return null
   let y = top
-  for (const p of piles) {
-    if (p.s <= 0.05) continue
-    // the heap's picture is a disc of about 0.43 of its size, dense in its middle two thirds
-    const r = p.size * p.s * 0.3
-    if (Math.hypot(x - p.x, z - p.z) < r) y = Math.max(y, p.y + 0.02)
-  }
+  for (const hp of heaps) if (hp.shown >= 0) y = Math.max(y, heapHeightAt(hp, x, z) + 0.04)
   return y
 }
 
@@ -132,6 +129,7 @@ function groundAt(x: number, z: number): number | null {
 const billTex = Material.Texture.Common({ src: TEX_BILL })
 const pileTex = Material.Texture.Common({ src: TEX_PILE })
 const coinTex = Material.Texture.Common({ src: TEX_COIN })
+const edgeTex = Material.Texture.Common({ src: 'assets/textures/bundle-edge.png' })
 
 /** how golden the light has turned (0 the night, 1 the jackpot) */
 function gold(): number {
@@ -178,7 +176,7 @@ let voice = 0
 function play(name: string, volume: number, pitch = 1): void {
   if (!voices.length) return
   const e = voices[voice++ % voices.length]
-  AudioSource.createOrReplace(e, { audioClipUrl: `assets/sounds/${name}.ogg`, playing: true, loop: false, volume, pitch, global: true })
+  AudioSource.createOrReplace(e, { audioClipUrl: `assets/sounds/${name}.ogg`, playing: true, loop: false, volume: volume * Volume.sound, pitch, global: true })
 }
 
 // ───────────────────────── particles ─────────────────────────
@@ -491,52 +489,194 @@ function updateCoin(c: Coin, dt: number): void {
   }
 }
 
-function addPile(x: number, z: number, size: number, start: number, grow: number, lift: number): void {
+// ───────────────────────── the heaps: money piling up in HEIGHT ─────────────────────────
+// A heap is a cone of bills: a ring of tilted cards (the heap picture laid on the slope, each a little turned) from
+// the foot to the top, a shorter ring over its upper half to fill the top, and a darker spill of bills round its foot
+// (the contact shadow). Its footprint is fixed at once; it grows UP, in steps, as the money lands on it. Strapped
+// bundles end up standing on the biggest; single bills are scattered between the heaps so the wood still shows.
+type Heap = {
+  x: number; z: number; base: number; r: number; hMax: number; h: number; start: number; grow: number; yaw: number
+  low: Entity[]; high: Entity[]; foot: Entity; shown: number
+}
+type Bundle = { root: Entity; heap: Heap | null; x: number; z: number; yaw: number; tilt: number; at: number; s: number }
+type Single = { e: Entity; at: number; s: number; size: number }
+
+function heapHeightAt(hp: Heap, x: number, z: number): number {
+  const d = Math.hypot(x - hp.x, z - hp.z)
+  if (d >= hp.r) return -1
+  return hp.base + hp.h * (1 - d / hp.r)
+}
+
+function card(lvl: number): Entity {
   const e = engine.addEntity()
-  const r = size * 0.43
-  // heights: never closer than 2.5 cm to the desk, the blotter or another heap
-  const base = overBlotter(x, z, r) ? BLOT.h + 0.03 : 0.03
-  const y = DESK.y + base + lift
-  const yaw = rnd(0, 360)
-  Transform.create(e, { position: Vector3.create(x, y, z), rotation: Quaternion.multiply(Quaternion.fromEulerDegrees(0, yaw, 0), FLAT), scale: Vector3.Zero() })
+  Transform.create(e, { position: PARK, scale: Vector3.Zero() })
   MeshRenderer.setPlane(e)
-  pileMat(e, 0.7)
-  piles.push({ e, x, z, y, size, yaw, start, grow, s: 0 })
+  pileMat(e, lvl)
+  return e
+}
+
+/** heap shading: the foot dark, the slope mid, the top light */
+const SHADE = { foot: 0.32, low: 0.6, high: 0.85 }
+
+function addHeap(x: number, z: number, r: number, hMax: number, start: number, grow: number): void {
+  // the whole cone on the desk's top, never over its edge nor in under him
+  x = clamp(x, DESK.x - DESK_HALF_W + r + 0.4, DESK.x + DESK_HALF_W - r - 0.4)
+  z = clamp(z, DESK.z - DESK_HALF_D + r + 0.4, Math.min(DESK.z + DESK_HALF_D - r - 0.4, BACK_Z + 0.5))
+  const lean = phone()
+  const k = lean ? 5 : 7
+  const k2 = lean ? 3 : 4
+  // 3 cm over the desk, or over the blotter where the heap reaches it; each heap its own few mm so none fight
+  const base = DESK.y + (overBlotter(x, z, r) ? BLOT.h : 0) + 0.03 + heaps.length * 0.006
+  const hp: Heap = {
+    x, z, base, r, hMax, h: 0, start, grow, yaw: rnd(0, 360),
+    low: [], high: [], foot: card(SHADE.foot), shown: -1
+  }
+  for (let i = 0; i < k; i++) hp.low.push(card(SHADE.low))
+  for (let i = 0; i < k2; i++) hp.high.push(card(SHADE.high))
+  heaps.push(hp)
+}
+
+/** lay the cards of a heap for its height now */
+function layHeap(hp: Heap): void {
+  const ring = (cards: Entity[], r0: number, r1: number, lift: number, turn: number) => {
+    // a card from radius r0 (its foot) up to r1, on the cone's slope
+    const run = r0 - r1
+    const rise = hp.h * (run / hp.r)
+    const slope = Math.atan2(rise, run)
+    const len = Math.hypot(run, rise) * 1.25
+    const wide = 2 * r0 * Math.sin(Math.PI / cards.length) * 2.1
+    cards.forEach((e, i) => {
+      const a = hp.yaw + turn + (i * 360) / cards.length + ((i * 37) % 11) - 5
+      const ar = (a * Math.PI) / 180
+      const mid = (r0 + r1) / 2
+      const y = hp.base + hp.h * (1 - mid / hp.r) + lift + i * 0.004
+      const tr = Transform.getMutable(e)
+      tr.position = Vector3.create(hp.x + Math.sin(ar) * mid, y, hp.z + Math.cos(ar) * mid)
+      tr.rotation = Quaternion.multiply(
+        Quaternion.fromEulerDegrees(0, a, 0),
+        Quaternion.multiply(Quaternion.fromEulerDegrees((slope * 180) / Math.PI, 0, 0), FLAT)
+      )
+      tr.scale = Vector3.create(wide, len, 1)
+    })
+  }
+  ring(hp.low, hp.r, 0, 0, 0)
+  ring(hp.high, hp.r * 0.55, 0, 0.05, 45)
+  const ft = Transform.getMutable(hp.foot)
+  ft.position = Vector3.create(hp.x, hp.base - 0.004, hp.z)
+  ft.rotation = Quaternion.multiply(Quaternion.fromEulerDegrees(0, hp.yaw, 0), FLAT)
+  const s = hp.r * 2.5
+  ft.scale = Vector3.create(s, s, 1)
+}
+
+function addBundle(heap: Heap | null, x: number, z: number, at: number): void {
+  const root = engine.addEntity()
+  Transform.create(root, { position: PARK, scale: Vector3.Zero() })
+  const L = 1.25 * BILL_ASPECT * 0.5
+  const W = 1.25 * 0.5
+  const T = 0.3
+  // the top: a bill; the four sides: paper edges and the band
+  const top = engine.addEntity()
+  Transform.create(top, { parent: root, position: Vector3.create(0, T, 0), rotation: FLAT, scale: Vector3.create(L, W, 1) })
+  MeshRenderer.setPlane(top, BILL_UVS)
+  billMat(top, 0.95)
+  const sides: [number, number, number, number][] = [[0, T / 2, W / 2, 0], [0, T / 2, -W / 2, 180], [L / 2, T / 2, 0, 90], [-L / 2, T / 2, 0, 270]]
+  for (const [sx, sy, sz, yaw] of sides) {
+    const e = engine.addEntity()
+    Transform.create(e, { parent: root, position: Vector3.create(sx, sy, sz), rotation: Quaternion.fromEulerDegrees(0, yaw, 0), scale: Vector3.create(yaw % 180 === 0 ? L : W, T, 1) })
+    MeshRenderer.setPlane(e)
+    Material.setPbrMaterial(e, {
+      texture: edgeTex, emissiveTexture: edgeTex, albedoColor: Color4.create(0, 0, 0, 1),
+      emissiveColor: WARM, emissiveIntensity: 0.75, metallic: 0, roughness: 1, castShadows: false
+    })
+  }
+  bundles.push({ root, heap, x, z, yaw: rnd(0, 360), tilt: rnd(-14, 14), at, s: 0 })
 }
 
 function makePiles(): void {
   const lean = phone()
-  // the carpet over the desk: rotated, overlapping heaps, landing one after another
-  const n = lean ? 9 : 16
-  for (let i = 0; i < n; i++) {
-    const x = DESK.x + rnd(-DESK_HALF_W + 4, DESK_HALF_W - 4)
-    const z = DESK.z + rnd(-DESK_HALF_D + 3, Math.min(BACK_Z - DESK.z + 1, DESK_HALF_D - 3))
-    addPile(x, z, rnd(8, 13), 2.5 + (i / n) * 9 + rnd(0, 1), rnd(3, 5), i * 0.012)
+  const c = center
+  // around and behind the player (the camera looks from the front: the front stays low so you are seen)
+  addHeap(c.x, c.z + 0.3, 3.0, 0.38, 1.5, 9) // you, ankle- to knee-deep (higher buried the avatar from the ending's low camera)
+  addHeap(c.x - 2.8, c.z + 4.2, 4.2, 2.0, 2, 10)
+  addHeap(c.x + 3.2, c.z + 3.6, 3.8, 1.7, 2.5, 10)
+  addHeap(c.x - 5.8, c.z + 0.4, 3.4, 1.35, 3, 9.5)
+  addHeap(c.x + 5.8, c.z - 0.3, 3.6, 1.45, 3.2, 9.5)
+  if (!lean) {
+    addHeap(c.x - 3.4, c.z - 4.2, 2.4, 0.3, 4, 8)
+    addHeap(c.x + 3.8, c.z - 4.6, 2.2, 0.25, 4.5, 8)
   }
-  // drifts against the lamp, the phone, the mug, the ashtray (on the side toward the player)
-  for (const p of PROPS) {
-    const dx = center.x - p.x
-    const dz = center.z - p.z
+  // drifts climbing the lamp's foot, the phone, the mug, the ashtray
+  for (const p of lean ? PROPS.slice(0, 2) : PROPS) {
+    const dx = c.x - p.x
+    const dz = c.z - p.z
     const len = Math.max(1, Math.hypot(dx, dz))
-    for (let k = 0; k < (lean ? 1 : 2); k++) {
-      addPile(p.x + (dx / len) * (p.r + 0.6 + k * 0.8), p.z + (dz / len) * (p.r + 0.6 + k * 0.8), rnd(6, 8) - k * 2, 5 + k * 3 + rnd(0, 2), 4, 0.205 + k * 0.1 + PROPS.indexOf(p) * 0.006)
-    }
+    addHeap(p.x + (dx / len) * p.r * 0.5, p.z + (dz / len) * p.r * 0.5, p.r + 2.4, 1.5, 4 + rnd(0, 2), 9)
   }
-  // the mound around the player: smaller and higher layers, up to the knees
-  const sizes = [12, 9.5, 7.5, 5.8, 4.4, 3.2]
-  sizes.forEach((s, i) => {
-    addPile(center.x + rnd(-0.6, 0.6), center.z + rnd(-0.6, 0.6), s, 2 + i * 1.7, 3.5, 0.1 + i * 0.09 + 0.003)
-  })
+  // a few more across the desk, away from the player
+  let tries = 0
+  let far = lean ? 1 : 4
+  while (far > 0 && tries++ < 40) {
+    const x = DESK.x + rnd(-DESK_HALF_W + 4, DESK_HALF_W - 4)
+    const z = DESK.z + rnd(-DESK_HALF_D + 4, BACK_Z - DESK.z)
+    if (Math.hypot(x - c.x, z - c.z) < 10) continue
+    if (heaps.some((h) => Math.hypot(x - h.x, z - h.z) < h.r + 2)) continue
+    addHeap(x, z, rnd(3, 4), rnd(0.9, 1.5), 5 + rnd(0, 3), 8)
+    far--
+  }
+  // strapped bundles: standing on the biggest heaps once they are up, and two beside you
+  const big = [...heaps].sort((a, b) => b.hMax - a.hMax).slice(0, lean ? 2 : 4)
+  big.forEach((h, i) => addBundle(h, h.x + rnd(-0.3, 0.3), h.z + rnd(-0.3, 0.3), h.start + h.grow * 0.92 + i * 0.3))
+  if (!lean) {
+    addBundle(null, c.x + 1.6, c.z - 1.8, 6)
+    addBundle(null, c.x - 1.9, c.z - 1.5, 8.5)
+  }
+  // single bills scattered between the heaps
+  const n = lean ? 18 : 36
+  for (let i = 0; i < n; i++) {
+    const e = engine.addEntity()
+    const size = rnd(0.9, 1.3)
+    const x = DESK.x + rnd(-DESK_HALF_W + 1.5, DESK_HALF_W - 1.5)
+    const z = DESK.z + rnd(-DESK_HALF_D + 1.5, BACK_Z - DESK.z)
+    const y = (deskTop(x, z) ?? DESK.y) + 0.03 + (i % 9) * 0.007
+    Transform.create(e, {
+      position: Vector3.create(x, y, z),
+      rotation: Quaternion.multiply(Quaternion.fromEulerDegrees(0, rnd(0, 360), 0), FLAT),
+      scale: Vector3.Zero()
+    })
+    MeshRenderer.setPlane(e, BILL_UVS)
+    billMat(e, 0.6)
+    singles.push({ e, at: 1.5 + (i / n) * 11 + rnd(0, 0.6), s: 0, size })
+  }
 }
 
 function updatePiles(): void {
-  for (const p of piles) {
-    const k = easeOut((t - p.start) / p.grow)
-    if (k === p.s) continue
-    p.s = k
-    // it spreads as it lands: a little wider than tall at first, settling to its size
-    const s = p.size * (0.25 + 0.75 * k) * (k > 0 ? 1 : 0)
-    Transform.getMutable(p.e).scale = Vector3.create(s, s, 1)
+  for (const hp of heaps) {
+    if (t < hp.start) continue
+    const k = clamp((t - hp.start) / hp.grow, 0, 1)
+    // up in steps (each a few bills' worth landing), the last steps slower: a heap settling
+    const steps = 14
+    const raw = 1 - Math.pow(1 - k, 1.6)
+    const step = Math.floor(raw * steps)
+    const frac = raw * steps - step
+    const h = Math.max(0.12, hp.hMax * ((step + Math.min(1, frac * 4)) / steps))
+    if (Math.abs(h - hp.h) < 0.004 && hp.shown >= 0) continue
+    hp.h = h
+    hp.shown = 1
+    layHeap(hp)
+  }
+  for (const b of bundles) {
+    if (t < b.at || b.s >= 1) continue
+    b.s = Math.min(1, b.s + 0.08)
+    const y = b.heap ? b.heap.base + b.heap.h - 0.18 : (deskTop(b.x, b.z) ?? DESK.y) + 0.03
+    const tr = Transform.getMutable(b.root)
+    tr.position = Vector3.create(b.x, y + (1 - b.s) * 1.2, b.z)
+    tr.rotation = Quaternion.multiply(Quaternion.fromEulerDegrees(0, b.yaw, 0), Quaternion.fromEulerDegrees(b.tilt, 0, b.tilt * 0.5))
+    tr.scale = Vector3.One()
+  }
+  for (const s of singles) {
+    if (t < s.at || s.s >= 1) continue
+    s.s = Math.min(1, s.s + 0.12)
+    Transform.getMutable(s.e).scale = Vector3.create(s.size * BILL_ASPECT * 0.5 * s.s, s.size * 0.5 * s.s, 1)
   }
 }
 
@@ -544,11 +684,17 @@ let matTick = 0
 function updateGlow(dt: number): void {
   matTick -= dt
   if (matTick > 0) return
-  matTick = 0.4
+  matTick = 0.5
   const g = gold()
-  if (goldAt >= 0 && Math.abs(g - goldAt) < 0.04) return
+  if (goldAt >= 0 && Math.abs(g - goldAt) < 0.12) return
   goldAt = g
-  for (const p of piles) if (p.s > 0) pileMat(p.e, 0.62 + 0.45 * g)
+  const k = 1 + 0.55 * g
+  for (const hp of heaps) {
+    if (hp.shown < 0) continue
+    pileMat(hp.foot, SHADE.foot * k)
+    for (const e of hp.low) pileMat(e, SHADE.low * k)
+    for (const e of hp.high) pileMat(e, SHADE.high * k)
+  }
 }
 
 // ───────────────────────── start / stop ─────────────────────────
@@ -646,11 +792,15 @@ export function stopPayday(): void {
   rain = null
   for (const h of heroes) engine.removeEntity(h.e)
   for (const c of coins) engine.removeEntity(c.e)
-  for (const p of piles) engine.removeEntity(p.e)
+  for (const hp of heaps) for (const e of [hp.foot, ...hp.low, ...hp.high]) engine.removeEntity(e)
+  for (const b of bundles) removeEntityWithChildren(engine, b.root)
+  for (const s of singles) engine.removeEntity(s.e)
   for (const v of voices) engine.removeEntity(v)
   heroes = []
   coins = []
-  piles = []
+  heaps = []
+  bundles = []
+  singles = []
   voices = []
 }
 

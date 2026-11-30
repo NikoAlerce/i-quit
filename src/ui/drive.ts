@@ -26,8 +26,8 @@ export const MOVES: Record<string, { word: string; sigil: string; act: string }>
   flick: { word: 'EMBERS', sigil: 'eyes', act: 'OUT OF THE RINGS' },
   sweep: { word: 'SWEEP', sigil: 'sweep', act: 'JUMP IT OR CROSS OVER' },
   eyes: { word: 'EYES', sigil: 'eyes', act: 'KEEP MOVING' },
-  breath: { word: 'FIRE', sigil: 'breath', act: 'GET BEHIND THE MUG' },
-  smoke: { word: 'SMOKE', sigil: 'smoke', act: 'FIND THE GAP' },
+  breath: { word: 'FIRE', sigil: 'breath', act: 'JUMP THE FLAME!' },
+  smoke: { word: 'SMOKE', sigil: 'smoke', act: 'GET TO THE CLEAR SIDE!' },
   tantrum: { word: 'TANTRUM', sigil: 'slam', act: 'JUMP THE POUNDING' }
 }
 /** what each chance asks of you, its sigil */
@@ -79,16 +79,16 @@ export const V = {
   tick: 0,
   pulse: 0,
   // your hearts: flipbook frame per heart, -1 = not shown
-  heart: [0, 0, 0, 0, 0, 0] as number[],
-  heartT: [9, 9, 9, 9, 9, 9] as number[],
+  heart: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] as number[],
+  heartT: [9, 9, 9, 9, 9, 9, 9, 9, 9, 9] as number[],
   heartGlow: 1,
   /** each heart's jump (virtual px, up is negative) and opacity: the lost one falls off the row */
-  heartY: [0, 0, 0, 0, 0, 0] as number[],
-  heartA: [1, 1, 1, 1, 1, 1] as number[],
+  heartY: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] as number[],
+  heartA: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] as number[],
   /** the lost heart's flight to the middle of the screen (0..1 of its 0.6 s), -1 = none */
-  heartFly: [-1, -1, -1, -1, -1, -1] as number[],
+  heartFly: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1] as number[],
   /** a heart given back: its flight from the middle of the screen into its place in the row (0..1 of 0.7 s), -1 = none */
-  heartIn: [-1, -1, -1, -1, -1, -1] as number[],
+  heartIn: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1] as number[],
   /** the impact frame: how hot the screen's edge is, and which edge */
   flare: 0,
   flareSide: 'bottom',

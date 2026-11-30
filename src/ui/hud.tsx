@@ -10,6 +10,7 @@ import { BAR, CLOCK, SIGILS } from './atlas'
 import { measure, Rgba, Sprite, TEX, tint, Type, wrap } from './kit'
 import { BOSS_NAME, CHANCES, F, MOVES, TITLE, V, WON_TITLE } from './drive'
 import { BLOWS, MAX_HEARTS, PER_PHASE } from '../bossFight'
+import { cycleVolume, Volume } from '../volume'
 
 const FIRE = tint(1, 0.42, 0.08)
 const LAMP = tint(0.55, 1, 0.62)
@@ -183,14 +184,17 @@ function ClockColumn() {
   const off = CLOCK.offs[V.hand]
   const [cw, chh] = CLOCK.cell
   const hk = CK * S
-  // (more hearts in the same row: they shrink to fit)
+  // (more than six hearts: two rows, each the size five had in one)
   const nh = Math.max(3, Math.min(MAX_HEARTS, F.maxHearts))
-  const hs = (HEART * S * 3) / nh
+  const per = nh > 6 ? Math.ceil(nh / 2) : nh
+  const rows = Math.ceil(nh / per)
+  const hs = (HEART * S * 3) / Math.max(5, per)
   // where heart i sits: in a row under the dial; on the phone beside it, to its left (the short canvas keeps the column
-  // under it for your chance and what to do, above the round buttons at the bottom right)
-  const hx = (i: number) => (V.mobile ? X - 10 * S - (nh - i) * hs : X + dw - 14 * S - (nh - i) * hs)
-  const hy = V.mobile ? Y + dh - hs - 10 * S : Y + dh + 30 * S
-  const smoke = V.mobile ? { x: X - 60 * S - nh * hs, y: Y - 50 * S, w: dw + 120 * S + nh * hs, h: dh + 100 * S } : { x: X - 60 * S, y: Y - 50 * S, w: dw + 120 * S, h: dh + hs + 150 * S }
+  // under it for your chance and what to do, above the round buttons at the bottom right); the second row under (on
+  // the phone: over) the first
+  const hx = (i: number) => (V.mobile ? X - 10 * S - (per - (i % per)) * hs : X + dw - 14 * S - (per - (i % per)) * hs)
+  const hyOf = (i: number) => (V.mobile ? Y + dh - hs - 10 * S - Math.floor(i / per) * hs : Y + dh + 30 * S + Math.floor(i / per) * hs)
+  const smoke = V.mobile ? { x: X - 60 * S - per * hs, y: Y - 50 * S, w: dw + 120 * S + per * hs, h: dh + 100 * S } : { x: X - 60 * S, y: Y - 50 * S, w: dw + 120 * S, h: dh + rows * hs + 150 * S }
   return (
     <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
       <Sprite src={TEX.bar} crop={smokeCrop(1)} x={smoke.x} y={smoke.y} w={smoke.w} h={smoke.h} opacity={0.7 * A} />
@@ -211,7 +215,7 @@ function ClockColumn() {
           const k = inn * inn * (3 - 2 * inn)
           const size = hs * (3 - 2 * k)
           const x1 = hx(i)
-          const y1 = hy
+          const y1 = hyOf(i)
           const x = V.W / 2 - size / 2 + (x1 - (V.W / 2 - size / 2)) * k
           const y = V.H * 0.38 - size / 2 + (y1 - (V.H * 0.38 - size / 2)) * k
           return <Sprite key={'h' + i} src={TEX.hearts} crop={[0, 0, 160, 160]} x={x} y={y} w={size} h={size} opacity={A * Math.min(1, inn * 6)} />
@@ -222,7 +226,7 @@ function ClockColumn() {
           const e = k * k * (3 - 2 * k)
           const size = hs * (1 + 2 * e)
           const x0 = hx(i)
-          const y0 = hy
+          const y0 = hyOf(i)
           const x = x0 + (V.W / 2 - size / 2 - x0) * e
           // (it hangs there while the cracks spread, then the glass gives and the shards drop with weight)
           const fall = fly > 0.68 ? (fly - 0.68) * (fly - 0.68) * 2600 * S : 0
@@ -235,7 +239,7 @@ function ClockColumn() {
             src={TEX.hearts}
             crop={[(f % 3) * 160, Math.floor(f / 3) * 160, 160, 160]}
             x={hx(i)}
-            y={hy + V.heartY[i] * S}
+            y={hyOf(i) + V.heartY[i] * S}
             w={hs}
             h={hs}
             opacity={A * (lit ? V.heartGlow : 1) * V.heartA[i]}
@@ -447,58 +451,43 @@ function Screens() {
     const hot = Math.max(0, 1 - t / 1.4)
     bigTitle(items, 'n', V.phaseNum === 3 ? 'III' : 'II', 'fire', 120 * S, L, T, a, hot, 0)
   } else if (V.screen === 'won') {
-    // the result card, over the rain of money: a forged-brass card in the middle of the screen, the title forged hot
-    // then cooling into the lamp's light, the time card's lines under it, a rank, and the way to ask again
-    const a = A * Math.min(1, t / 0.6)
+    // the result: a small brass plaque along the bottom (30 Nov, the owner: the big card hid the celebration), no
+    // backdrop over the scene; it slides up and fades in. Its SCORE is one number to compare runs:
+    //   SCORE = 1000 + 10 per second left on the fight's clock - 50 per hit taken - 200 per night lost before this win,
+    //   never under 100
+    const a = A * Math.min(1, t / 0.8)
     const lamp = Math.min(1, Math.max(0, (t - 0.2) / 1.2))
-    // (on the phone a size smaller, so its corners stay clear of the joystick and the round buttons)
     const S = V.S * (V.mobile ? 0.86 : 1)
-    const cw = Math.min(1180 * S, V.W - 80 * S)
-    const ch = 600 * S
+    const cw = Math.min(620 * S, V.W * 0.46)
+    const ch = 196 * S
     const cx = (V.W - cw) / 2
-    const cy = V.H * (V.mobile ? 0.42 : 0.44) - ch / 2
-    const full = BAR.rows.full
+    // (above the phone's MUSIC/SOUND, clear of the joystick and the round buttons at the sides)
+    const cy = V.H - ch - (V.mobile ? 70 : 46) * S + (1 - Math.min(1, t / 0.8)) * 40 * S
     const railH = (BAR.h * cw) / BAR.w
-    // a dark card on rolling smoke, brass rails top and bottom (the boss's bar, emptied of its fire)
-    items.push(<Sprite key="wk0" src={TEX.smoke} crop={[0, 0, 512, 192]} x={cx - 120 * S} y={cy - 80 * S} w={cw + 240 * S} h={ch + 160 * S} opacity={0.97 * a} />)
-    items.push(<Rule key="wk1" x={cx} y={cy} w={cw} h={ch} color={tint(0.03, 0.018, 0.012)} opacity={0.78 * a} />)
+    items.push(<Rule key="wk1" x={cx} y={cy} w={cw} h={ch} color={tint(0.03, 0.018, 0.012)} opacity={0.55 * a} />)
     items.push(<Sprite key="wk2" src={TEX.bar} crop={[0, BAR.rows.empty, BAR.w, BAR.h]} x={cx} y={cy - railH * 0.55} w={cw} h={railH} opacity={a} />)
     items.push(<Sprite key="wk3" src={TEX.bar} crop={[0, BAR.rows.empty, BAR.w, BAR.h]} x={cx} y={cy + ch - railH * 0.45} w={cw} h={railH} opacity={a} />)
-    void full
     const mid = V.W / 2
-    let y = cy + 70 * S
-    const tcap = 118 * S
+    let y = cy + 22 * S
+    const tcap = 44 * S
     items.push(<Type key="wt0" text={WON_TITLE} finish="hot" cap={tcap} x={mid} y={y} align="center" track={0.03} opacity={a * (1 - lamp)} />)
     items.push(<Type key="wt1" text={WON_TITLE} finish="lamp" cap={tcap} x={mid} y={y} align="center" track={0.03} opacity={a * lamp} />)
-    y += tcap + 46 * S
+    y += tcap + 18 * S
     if (F.clockedOut) {
-      const b = a * Math.min(1, Math.max(0, (t - 0.5) / 0.6))
-      items.push(<Type key="wl1" text="HE SIGNED. THE RAISE IS YOURS." finish="fire" cap={34 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
-      y += 74 * S
       const secs = Math.round(F.elapsed)
       const fired = Math.max(0, F.runs - 1 - (F.wins - 1))
-      const c3 = a * Math.min(1, Math.max(0, (t - 0.9) / 0.6))
-      const cols = [
-        ['TIME', mmss(secs)],
-        ['HITS TAKEN', String(F.hurts)],
-        ['TIMES DENIED', String(fired)]
-      ]
-      cols.forEach(([k, v], i) => {
-        const x = cx + cw * (0.2 + 0.3 * i)
-        items.push(<Type key={'wc' + i} text={k} finish="fire" cap={22 * S} x={x} y={y} align="center" track={0.2} opacity={c3 * 0.85} />)
-        items.push(<Type key={'wv' + i} text={v} finish="lamp" cap={46 * S} x={x} y={y + 36 * S} align="center" track={0.04} opacity={c3} />)
-      })
-      y += 120 * S
-      // the rank, with payroll humour for the time
+      const score = Math.max(100, 1000 + 10 * Math.round(Math.max(0, F.clock)) - 50 * F.hurts - 200 * fired)
+      const scoreText = 'SCORE ' + String(score).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+      const b = a * Math.min(1, Math.max(0, (t - 0.5) / 0.6))
+      items.push(<Type key="ws" text={scoreText} finish="fire" cap={30 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
+      y += 40 * S
+      const c4 = a * Math.min(1, Math.max(0, (t - 0.9) / 0.6))
       const rank = secs < 180 ? 'EMPLOYEE OF THE MONTH' : secs < 210 ? 'CORNER OFFICE' : 'COST OF LIVING ADJUSTMENT'
-      const c4 = a * Math.min(1, Math.max(0, (t - 1.4) / 0.6))
-      items.push(<Type key="wr0" text={rank} finish="hot" cap={36 * S} x={mid} y={y} align="center" track={0.08} opacity={c4} />)
-      const best = 'SIGNED AT ' + F.clockedOut + (F.best > 0 && F.wins > 1 ? `   -   BEST ${mmss(F.best)}` : '')
-      if (best) items.push(<Type key="wr1" text={best} finish="fire" cap={20 * S} x={mid} y={y + 54 * S} align="center" track={0.2} opacity={c4 * 0.8} />)
+      items.push(<Type key="wl" text={`TIME ${mmss(secs)}   HITS ${F.hurts}   ${rank}`} finish="lamp" cap={15 * S} x={mid} y={y} align="center" track={0.12} opacity={c4 * 0.9} />)
+      y += 30 * S
     }
-    // ask again, under the card, breathing
-    const p = a * Math.min(1, Math.max(0, (t - 1.8) / 0.6)) * (0.75 + 0.25 * Math.sin(V.t * 2.6))
-    items.push(<Type key="w5" text={V.touch ? 'TAP TO ASK AGAIN' : 'CLICK TO ASK AGAIN'} finish="lamp" cap={30 * S} x={mid} y={cy + ch + 46 * S} align="center" track={0.12} opacity={p} />)
+    const p = a * Math.min(1, Math.max(0, (t - 1.4) / 0.6)) * (0.75 + 0.25 * Math.sin(V.t * 2.6))
+    items.push(<Type key="w5" text={V.touch ? 'TAP TO ASK AGAIN' : 'CLICK TO ASK AGAIN'} finish="lamp" cap={14 * S} x={mid} y={y} align="center" track={0.14} opacity={p} />)
   } else if (V.screen === 'fired') {
     const a = A * Math.min(1, t / 0.25)
     const hot = Math.max(0, 1 - t / 1.3)
@@ -530,6 +519,50 @@ function Reticle() {
       {F.aimHot ? <Sprite key="rt1" src={TEX.sigils} crop={sigilCrop('target')} x={x - 6 * S} y={y - 6 * S} w={size + 12 * S} h={size + 12 * S} opacity={0.55 * pulse} color={FIRE} /> : null}
     </UiEntity>
   )
+}
+
+/** the words pinned over safe spots on the desk (HIDE HERE, RUN HERE, src/bossFight.ts Fight.tags): the lamp's
+ *  lettering on its smoke, a brass arrow under it pointing down at the spot, bobbing */
+function SafeTags() {
+  if (!F.tags.length || F.cinematic) return null
+  const S = V.S
+  const cap = 22 * S
+  const items: any[] = []
+  F.tags.forEach((t, i) => {
+    const bob = Math.sin(V.t * 4 + i * 1.7) * 5 * S
+    const x = t.x * V.W
+    const y = t.y * V.H + bob
+    const tw = measure(t.text, cap, 0.1)
+    backing(items, 'tb' + i, x - tw / 2, y - 70 * S, tw, cap, 0.85)
+    items.push(<Type key={'tt' + i} text={t.text} finish="lamp" cap={cap} x={x} y={y - 70 * S} align="center" track={0.1} opacity={0.95} />)
+    items.push(<Sprite key={'ta' + i} src={TEX.sigils} crop={sigilCrop('slam')} x={x - 22 * S} y={y - 40 * S} w={44 * S} h={44 * S} opacity={0.95} />)
+  })
+  return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
+}
+
+/** the player's volume: MUSIC and SOUND, each a click (a tap) through 100% / 50% / off (src/volume.ts); in the lobby
+ *  and the fight, bottom right on a computer, bottom middle on the phone (between the joystick and the round buttons) */
+function VolumeControl() {
+  if (F.cinematic && F.state !== 'wait') return null
+  const S = V.S
+  const cap = 16 * S
+  const w = 150 * S
+  const h = 30 * S
+  const pick: [('music' | 'sound'), string][] = [['music', 'MUSIC'], ['sound', 'SOUND']]
+  const items: any[] = []
+  pick.forEach(([k, name], i) => {
+    const level = Volume[k]
+    // (the lettering has no %: full, half, off)
+    const text = `${name}  ${level >= 1 ? 'FULL' : level > 0 ? 'HALF' : 'OFF'}`
+    const tw = measure(text, cap, 0.12)
+    // (right-aligned to the screen's edge on a computer, clear of the letterbox's bar)
+    const x = V.mobile ? V.W / 2 - w - 8 * S + i * (w + 16 * S) : V.W - 36 * S - tw
+    const y = V.mobile ? V.H - h - 12 * S : V.H - 2 * h - 90 * S + i * (h + 8 * S)
+    backing(items, 'vb' + i, x, y, tw, cap, 0.8)
+    items.push(<Type key={'vt' + i} text={text} finish={level > 0 ? 'lamp' : 'fire'} cap={cap} x={x} y={y} track={0.12} opacity={level > 0 ? 0.95 : 0.6} />)
+    items.push(<UiEntity key={'vh' + i} uiTransform={{ positionType: 'absolute', position: { left: x - 10 * S, top: y - 8 * S }, width: Math.max(w, tw + 20 * S), height: h }} onMouseDown={() => cycleVolume(k)} />)
+  })
+  return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
 }
 
 /** the phone's tap layer (src/touch.ts), see-through and on top of everything: over the whole screen in the lobby and the opening, where nothing else is
@@ -567,7 +600,9 @@ export function Hud() {
       <Screens />
       <Reticle />
       {F.fade > 0.01 ? <Rule key="fade" x={0} y={0} w={V.W} h={V.H} color={tint(0, 0, 0)} opacity={F.fade} /> : null}
+      <SafeTags />
       <TapLayer />
+      <VolumeControl />
     </UiEntity>
   )
 }
