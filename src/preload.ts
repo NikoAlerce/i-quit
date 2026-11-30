@@ -21,6 +21,8 @@ const LOBBY = ['assets/ui/type-fire.png', 'assets/ui/type-lamp.png', 'assets/ui/
 const LATER = [
   'assets/ui/hearts.png', 'assets/ui/clock.png', 'assets/ui/hurt-burn.png', 'assets/ui/hurt-burn-side.png', 'assets/ui/hurt-soot.png', 'assets/ui/hurt-veins.png',
   'assets/textures/cigar-held-1.png', 'assets/textures/cigar-held-2.png',
+  // (the payday's banknotes, heaps and coins: in the World a heap whose picture had failed to load drew as a blank sheet)
+  'assets/textures/bill-pile.png', 'assets/textures/bundle-edge.png', 'assets/textures/bill.png', 'assets/textures/bill-p1.png', 'assets/textures/bill-p2.png', 'assets/textures/coin.png',
   ...['beam', 'closer', 'coal', 'coalcold', 'crack', 'cracklight', 'curtain', 'doorlight', 'firering', 'flamejet', 'flamewhite', 'flow', 'flowcore', 'glow', 'groove', 'impact', 'lane', 'pool', 'scorch', 'shock', 'skullcrack', 'slit', 'smoke', 'smokepuff', 'spark', 'splinter', 'streak', 'warn'].map((n) => `assets/textures/fx-${n}.png`)
 ]
 const FIRST = 2
