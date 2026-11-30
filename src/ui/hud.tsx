@@ -9,7 +9,8 @@ import { Preload } from '../preload'
 import { BAR, CLOCK, SIGILS } from './atlas'
 import { measure, Rgba, Sprite, TEX, tint, Type, wrap } from './kit'
 import { BOSS_NAME, CHANCES, F, MOVES, TITLE, V, WON_TITLE } from './drive'
-import { BLOWS, MAX_HEARTS, PER_PHASE } from '../bossFight'
+import { BLOWS, MAX_HEARTS, PER_PHASE, raiseScore } from '../bossFight'
+import { BoardPanel } from './boardPanel'
 import { cycleVolume, Volume } from '../volume'
 
 const FIRE = tint(1, 0.42, 0.08)
@@ -446,6 +447,8 @@ function Screens() {
     lines.forEach((l, i) => backing(items, 'ps' + i, px, py + i * 36 * S, measure(l, 21 * S, 0.02), 21 * S, pa))
     if (!V.touch) items.push(<Sprite key="mi" src={TEX.sigils} crop={sigilCrop('mouse')} x={L - 10 * S} y={py - 16 * S} w={60 * S} h={60 * S} opacity={pa} />)
     lines.forEach((l, i) => items.push(<Type key={'p' + i} text={l} finish="lamp" cap={21 * S} x={px} y={py + i * 36 * S} track={0.02} opacity={pa} />))
+    // the leaderboard (src/ui/boardPanel.tsx; nothing until it has come in)
+    items.push(<BoardPanel compact x={px} y={py + lines.length * 36 * S + 40 * S} opacity={pa} />)
   } else if (V.screen === 'phase') {
     const a = A * Math.min(1, t / 0.25) * Math.min(1, Math.max(0, (3.2 - t) / 0.5)) * (1 - V.cueA)
     const hot = Math.max(0, 1 - t / 1.4)
@@ -475,8 +478,7 @@ function Screens() {
     y += tcap + 18 * S
     if (F.clockedOut) {
       const secs = Math.round(F.elapsed)
-      const fired = Math.max(0, F.runs - 1 - (F.wins - 1))
-      const score = Math.max(100, 1000 + 10 * Math.round(Math.max(0, F.clock)) - 50 * F.hurts - 200 * fired)
+      const score = raiseScore()
       const scoreText = 'SCORE ' + String(score).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
       const b = a * Math.min(1, Math.max(0, (t - 0.5) / 0.6))
       items.push(<Type key="ws" text={scoreText} finish="fire" cap={30 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
@@ -488,6 +490,8 @@ function Screens() {
     }
     const p = a * Math.min(1, Math.max(0, (t - 1.4) / 0.6)) * (0.75 + 0.25 * Math.sin(V.t * 2.6))
     items.push(<Type key="w5" text={V.touch ? 'TAP TO ASK AGAIN' : 'CLICK TO ASK AGAIN'} finish="lamp" cap={14 * S} x={mid} y={y} align="center" track={0.14} opacity={p} />)
+    // the leaderboard beside the plaque, compact
+    items.push(<BoardPanel compact opacity={a} />)
   } else if (V.screen === 'fired') {
     const a = A * Math.min(1, t / 0.25)
     const hot = Math.max(0, 1 - t / 1.3)

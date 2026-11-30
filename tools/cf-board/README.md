@@ -1,0 +1,1 @@
+raise-board: the global leaderboard of I WANT A RAISE! (a Cloudflare Worker with one SQLite Durable Object; see the comment on top of `src/index.ts`). Deploy from this folder with `npx wrangler deploy`, then put the Worker's address in `BOARD_URL` in `src/board.ts`.

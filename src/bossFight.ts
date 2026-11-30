@@ -137,6 +137,7 @@ import { amDriver, fight, fightW, FightShared, myAddress, myReport, myReportR, p
 import { answerPhone, arena, PHONE, phoneRinging, ringPhone, setupArena } from './arena'
 import { say, setupVoice, VoiceId } from './voice'
 import { volumeClickAt } from './volume'
+import { submitScore } from './board'
 import { payBurst, startPayday, stopPayday } from './payday'
 import { duckMusic } from './music'
 import { emitter } from './budget'
@@ -675,6 +676,8 @@ let bandX = 0
 let bandDir = 1
 let bandEnd = 0
 let bandOn = false
+/** how long the pass has run (s): it ends after 7 s at most */
+let bandT = 0
 let laneSide = 0
 let dir = 1
 let sweepFrom = 0
@@ -2686,6 +2689,20 @@ let blastYaw = 0
 const sheltered = new Set<number>()
 
 function runBreath(dt: number, p: Vector3) {
+  // (a watchdog: the move never outlasts 16 s, whatever happens to its pass)
+  if (mt > 16) {
+    if (bandOn || landed) console.log(`[fight] breath: ended by the watchdog`)
+    bandOn = false
+    landed = false
+    fireOn(laneFireE, false)
+    if (boss) bossBreath(boss, false)
+    hide(heat)
+    breathPass = Infinity
+    yawTo = 0
+    Fight.warn = 0
+    done = true
+    return
+  }
   if (ct < BREATH.on) {
     Fight.warn = Math.max(0.05, ct / BREATH.on)
     layLane(sweepFrom)
@@ -2695,7 +2712,9 @@ function runBreath(dt: number, p: Vector3) {
   // fire from under his mouth along the wood out to the front edge, BAND_HALF each side, and he turns his head with
   // it like a clock hand, slowly (about BAND_SPEED m/s where his target stands), one pass: jump it as it arrives (feet
   // over 0.45 m clear it). He holds his breathing pose while it runs.
-  if (!landed) {
+  // (only once per breath: after the pass the clip plays out to BREATH.off, its clean-up clears `landed`, and a second
+  // pass must not start then — 30 Nov, it did, again and again, and held a whole run to midnight)
+  if (!landed && ct < BREATH.off) {
     landed = true
     Fight.warn = 0
     hide(lane)
@@ -2712,10 +2731,12 @@ function runBreath(dt: number, p: Vector3) {
     const dist = Math.max(10, Math.hypot(tp.x - pivotPos().x, tp.z - pivotPos().z))
     bandRate = ((BAND_SPEED / dist) * 180) / Math.PI
     bandOn = true
+    bandT = 0
     go('strike')
   }
   if (bandOn) {
     holdFor = Math.max(holdFor, 0.05)
+    bandT += dt
     bandX += bandDir * bandRate * dt
     yawTo = bandX
     yaw = bandX
@@ -2763,7 +2784,8 @@ function runBreath(dt: number, p: Vector3) {
       const z = piv.z - Math.cos(r) * d
       if (Math.abs(x - DESK.x) < EDGE_X - 1 && Math.abs(z - DESK.z) < EDGE_Z - 1) decal('scorch', x, z, 2.5 + Math.random() * 1.5, 30)
     }
-    if ((bandDir > 0 && bandX >= bandEnd) || (bandDir < 0 && bandX <= bandEnd)) {
+    if ((bandDir > 0 && bandX >= bandEnd) || (bandDir < 0 && bandX <= bandEnd) || bandT > 7 || !isFinite(bandX)) {
+      console.log(`[fight] breath: the pass is over after ${bandT.toFixed(1)} s`)
       bandOn = false
       fireOn(laneFireE, false)
       if (boss) bossBreath(boss, false)
@@ -3022,6 +3044,12 @@ function clockText(): string {
   const ss = gone % 60
   return s <= 0 ? '12:00:00 AM' : `11:${mm}:${ss < 10 ? '0' : ''}${ss} PM`
 }
+/** THE SCORE of a win (the plaque shows it, the leaderboard ranks it): 1000 + 10 per second left on the fight's clock
+ *  - 50 per hit taken - 200 per night lost before this win, never under 100 */
+export function raiseScore(): number {
+  const lost = Math.max(0, Fight.runs - Fight.wins)
+  return Math.max(100, 1000 + 10 * Math.round(Math.max(0, Fight.clock)) - 50 * Fight.hurts - 200 * lost)
+}
 function die() {
   // (the ninth: his skull's last damage state, with the blow)
   setSkullDamage(3)
@@ -3055,6 +3083,10 @@ function die() {
   if (!Fight.best || Fight.elapsed < Fight.best) Fight.best = Math.round(Fight.elapsed)
   Fight.clockedOut = clockText()
   console.log(`[fight] WON in ${Fight.elapsed.toFixed(1)} s of fighting, clock ${Fight.clockedOut}; dead air ${deadT.toFixed(1)} of ${fightT.toFixed(1)} s`)
+  // the leaderboard (src/board.ts): the plaque's own SCORE; never from a test that changes the fight's rules
+  const rulesAsPlayed = !TEST_GOD && TEST_PHASE === 1 && TEST_HITS === 1 && !TEST_CHAIN && FIGHT_SECS === 250 && TEST_MERCY === null
+  if (rulesAsPlayed) submitScore(raiseScore(), Fight.elapsed, Fight.hurts)
+  else console.log('[fight] a test run: no score sent to the board')
   // close on his face, low, following it as he heaves himself up again to pay you
   const f0 = world(SLUMP_SKULL)
   const f1 = world(IDLE_SKULL)
@@ -3949,6 +3981,16 @@ function follow(dt: number, p: Vector3) {
   if (Fight.state === 'intro') runIntro(dt)
   else if (!done) {
     runMove(dt, Fight.down ? Vector3.create(0, -100, 0) : p)
+    // (a net: no attack of his ever holds a run to midnight; the longest, a breath or a roll with its racks, lasts
+    // about 12 s; the tantrum, the opening and the ending are not attacks and are left alone)
+    if (!done && mt > 25 && ['roll', 'slam', 'stamp', 'flick', 'sweep', 'eyes', 'breath', 'smoke'].includes(step.m)) {
+      console.log(`[fight] ${step.m}: ended by the global watchdog after 25 s`)
+      bandOn = false
+      landed = false
+      breathPass = Infinity
+      if (boss) bossBreath(boss, false)
+      done = true
+    }
     if (done) {
       if (inCinematic()) endCinematic()
       clearMove()

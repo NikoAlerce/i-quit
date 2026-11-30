@@ -5,6 +5,7 @@ import { engine, Entity, GltfContainer, Transform, UiCanvasInformation } from '@
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
 import { BLOWS, Fight, MAX_HEARTS } from '../bossFight'
+import { refreshBoard } from '../board'
 import { Device } from '../device'
 import { clean } from './kit'
 
@@ -385,6 +386,7 @@ export function setupDrive() {
       if (F.result === 'won') {
         V.screen = 'won'
         V.screenT = 0
+        refreshBoard()
       } else if (F.result === 'fired') {
         V.screen = 'fired'
         V.screenT = 0
@@ -398,6 +400,7 @@ export function setupDrive() {
     if (st === 'wait' && V.screen !== 'title' && V.screen !== 'won') {
       V.screen = 'title'
       V.screenT = 0
+      refreshBoard()
     }
     if (V.screen === 'title' && st !== 'wait') V.screen = ''
     if (V.screen === 'won' && st === 'wait') V.screen = 'title'
