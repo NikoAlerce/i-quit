@@ -125,11 +125,12 @@ export function setupArena(): void {
       ringing -= dt
       ringEvery -= dt
       if (!bell) {
-        bell = quad(TEX('glow'), Color3.create(0.6, 1, 0.65), 4, 1)
+        // (a small warm lamp on the receiver: at 4x and full strength it drew as a big white ball over the phone)
+        bell = quad(TEX('glow'), Color3.create(1, 0.62, 0.22), 1.1, 0.55)
         Billboard.create(bell, { billboardMode: BillboardMode.BM_ALL })
       }
       const tr = Transform.getMutable(bell)
-      const s = 3 + 1.2 * Math.abs(Math.sin(ringing * 9))
+      const s = 0.9 + 0.4 * Math.abs(Math.sin(ringing * 9))
       tr.position = Vector3.create(PHONE.x, PHONE.y + 1.2, PHONE.z)
       tr.scale = Vector3.create(s, s, 1)
       if (ringEvery <= 0) {
