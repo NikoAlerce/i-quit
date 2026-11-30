@@ -5,8 +5,10 @@
 import ReactEcs, { ReactEcsRenderer } from '@dcl/sdk/react-ecs'
 import { setupDrive } from './ui/drive'
 import { Hud } from './ui/hud'
+import { setupPreload } from './preload'
 
 export function setupFightUi() {
   setupDrive()
+  setupPreload()
   ReactEcsRenderer.setUiRenderer(() => <Hud />, { virtualWidth: 1920, virtualHeight: 1080 })
 }

@@ -50,7 +50,7 @@ export function cameraPunch(at: Vector3): void {
 
 /** 'follow' (the arena camera of the fight), 'title' (before it), and two test views: 'top' (straight down) and
  *  'neck' (his neck) */
-export type Framing = 'follow' | 'title' | 'top' | 'neck'
+export type Framing = 'follow' | 'title' | 'top' | 'neck' | 'face' | 'side'
 /** the arena camera's lens: vertical field of view (degrees), framed for a screen no wider than 16:9 */
 export const WIDE_FOV = 60
 const ASPECT = 16 / 9
@@ -116,6 +116,9 @@ function arenaWant(ps: Vector3[], must: Vector3[]): { at: Vector3; look: Vector3
 function wantPose(ps: Vector3[], must: Vector3[], k: Vector3, mode: Framing): { at: Vector3; look: Vector3 } {
   if (mode === 'title') return { at: Vector3.create(DESK.x + 3, DESK.y + 2.4, DESK.z - 19), look: Vector3.create(DESK.x + 0.5, DESK.y + 9.5, DESK.z + 10) }
   if (mode === 'neck') return { at: Vector3.create(k.x - 6, DESK.y + 4.2, k.z - 6), look: Vector3.create(k.x - 0.8, DESK.y + 3.6, k.z + 2.5) }
+  // (tests: close on his face, from in front and from his left)
+  if (mode === 'face') return { at: Vector3.create(k.x, k.y + 0.4, k.z - 8), look: k }
+  if (mode === 'side') return { at: Vector3.create(k.x - 8, k.y + 0.4, k.z - 2.5), look: k }
   if (mode === 'top') return { at: Vector3.create(DESK.x, DESK.y + 48, DESK.z - 1), look: Vector3.create(DESK.x, DESK.y, DESK.z) }
   return arenaWant(ps, must)
 }
@@ -161,10 +164,10 @@ export function stageCamera(on: boolean, who?: () => { at: Vector3[]; must: Vect
 
 /** A shot from `from` looking at `look`, gliding to `to` looking at `lookTo` over `len`; it holds the players (their
  *  controls taken) unless `hold` is false, which only the end of the fight uses (nobody is fighting then). */
-export function cinematic(from: Vector3, look: Vector3, len: number, opts: { to?: Vector3; lookTo?: Vector3; fov?: number; blend?: number; hold?: boolean } = {}): void {
+export function cinematic(from: Vector3, look: Vector3, len: number, opts: { to?: Vector3; lookTo?: Vector3; fov?: number; blend?: number; hold?: boolean; keep?: boolean } = {}): void {
   const e = cam(opts.fov ?? 55, opts.blend ?? 0.8)
   shot = { from, to: opts.to ?? from, lookFrom: look, lookTo: opts.lookTo ?? look, len: Math.max(0.01, len), t: 0 }
-  shotLeft = len + 3 // the latest it may last (a shot nobody ends hands back by itself)
+  shotLeft = opts.keep ? Infinity : len + 3 // the latest it may last (a shot nobody ends hands back by itself; `keep`: until ended)
   const tr = Transform.getMutable(e)
   tr.position = from
   tr.rotation = Quaternion.fromLookAt(from, look)
@@ -197,6 +200,12 @@ export function pinPlayer(on: boolean): void {
   else if (!holding) InputModifier.deleteFrom(engine.PlayerEntity)
 }
 
+/** where the camera is now: a directed shot's, the fight's follow camera, or the player's own */
+export function camNow(): Vector3 {
+  const e = live ?? wide
+  if (e && MainCamera.getOrNull(engine.CameraEntity)?.virtualCameraEntity === e) return Transform.get(e).position
+  return Transform.getOrNull(engine.CameraEntity)?.position ?? camAt
+}
 export function inCinematic(): boolean {
   return live !== null
 }
@@ -210,7 +219,7 @@ export function setupFightCam(): void {
     if (ps.length || fr.mode !== 'follow') {
       const want = wantPose(ps.length ? ps : [DESK], fr.must, fr.skull, fr.mode)
       // (glides at a comfortable speed: never a cut, never a swing)
-      const rate = fr.mode === 'follow' ? 1.8 : 2.6
+      const rate = fr.mode === 'follow' ? 1.8 : fr.mode === 'face' || fr.mode === 'side' ? 14 : 2.6
       camAt = Vector3.lerp(camAt, want.at, Math.min(1, dt * rate))
       camLook = Vector3.lerp(camLook, want.look, Math.min(1, dt * rate))
     }

@@ -43,14 +43,30 @@ LINES = {
     'skull': ('In pain, outraged', 'Argh! My skull!'),
     'regret': ('Cold, quiet, a promise', 'You will regret that.'),
     'overtime': ('Building to a shout on the last word', 'Overtime starts... NOW!'),
-    'company': ('Megalomaniac, thunderous', 'I AM this company!'),
+    'company': ('Megalomaniac, thunderous', 'I AM the Firm!'),
     'cleanout': ('Bored cruelty, final', 'Clean out your desk.'),
-    'midnight': ('Triumphant, savouring each word', 'Midnight. You are mine... forever.'),
-    'death': ('Dying, fading, pathetic, the last words a whisper', 'No... my quarterly numbers...'),
+    'midnight': ('Triumphant, savouring each word, a mob boss', 'Welcome to the family... forever.'),
+    'firm': ('Low, a mob boss stating a law, a threat that needs no volume', 'Nobody leaves the Firm.'),
+    'death': ('Dying, fading, pathetic, the last words a whisper', "It was... just business..."),
     'wheeze': ('Out of breath after a huge effort: only heavy, rattling wheezing and panting, no words', 'Hhhhh... hhhuh... hhhhh... hhuh...'),
     'roar': ('A furious wordless monster roar, long, from the chest', 'RRRAAAAAAAAAAAAARGH!'),
+    # (cut from the kept take of 'intro' at its pause: ffmpeg -i intro.wav -t 2.36 ..., no request made)
+    'nobody': ('Low, a threat that needs no volume', 'Nobody quits.'),
     'named': ('A sentence passed by a judge, final', 'You... are FIRED.'),
 }
+
+# The player's own voice (ids starting "you-"): a tired young office worker, another prebuilt voice, left human (only
+# levelled and given the room), so the two are never mistaken for each other.
+YOU_WHO = ('as a tired young office worker standing up to a terrifying boss, in a natural, human, slightly shaky but '
+           'determined voice, at a normal speaking pace')
+YOU_VOICE = os.environ.get('YOU_VOICE', 'Puck')
+LINES.update({
+    'you-raise': ('Nervous, clearing the throat, then firm', 'Boss... I want a raise.'),
+    'you-quit': ('Hurt, then defiant, the last two words loud and clear', 'Then... I QUIT!'),
+    'you-out': ('Out of breath, relieved, a small laugh', "I'm out."),
+})
+HUMAN = ('[0:a]{pre}aformat=sample_fmts=fltp:sample_rates=48000,highpass=f=90,'
+         'aecho=0.8:0.4:45|110:0.18|0.1,alimiter=limit=0.92,loudnorm=I=-15:TP=-1.5:LRA=9,aresample=32000')
 
 # what makes him a monster (ffmpeg): the take slowed and dropped with its throat, an octave under it, grit, a room
 MONSTER = (
@@ -74,12 +90,12 @@ def key():
     return k.strip()
 
 
-def speak(how, text):
+def speak(how, text, who=WHO, voice=VOICE):
     body = {
         # (the model reads aloud everything that is not plainly a direction: one short "Say ...:" and the line in quotes)
-        'contents': [{'parts': [{'text': f'Say {WHO}, {how[0].lower()}{how[1:]}: "{text}"'}]}],
+        'contents': [{'parts': [{'text': f'Say {who}, {how[0].lower()}{how[1:]}: "{text}"'}]}],
         'generationConfig': {'responseModalities': ['AUDIO'],
-                             'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': VOICE}}}},
+                             'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': voice}}}},
     }
     while MODELS:
         req = urllib.request.Request(
@@ -113,7 +129,7 @@ for name in (sys.argv[1:] or list(LINES)):
         continue
     if os.environ.get('RETAKE') or not os.path.exists(raw):
         for take in range(2):
-            pcm, rate = speak(how, text)
+            pcm, rate = speak(how, text, *((YOU_WHO, YOU_VOICE) if name.startswith('you-') else ()))
             secs = len(pcm) / 2 / (rate or 24000)
             if secs < 3.0 + 0.9 * len(text.split()):   # (far longer than the line: he read the direction aloud too)
                 break
@@ -137,6 +153,8 @@ for name in (sys.argv[1:] or list(LINES)):
     drop = float(os.environ.get('DROP', 0.76))
     sub = drop / 2
     f = MONSTER.format(pre=pre, drop=drop, tempo=min(2.0, PACE / drop), sub=sub, subtempo=f'2.0,atempo={PACE / drop:.4f}')
+    if name.startswith('you-'):
+        f = HUMAN.format(pre=pre)
     out = os.path.join(OUT, f'voice-{name}.ogg')
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', raw, '-filter_complex', f, '-ac', '1',
                     '-c:a', 'libvorbis', '-q:a', '4', out], check=True)

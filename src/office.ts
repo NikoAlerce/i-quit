@@ -122,6 +122,30 @@ export function setupOffice() {
     states: [...BOSS_CLIPS, ...VILLAIN_CLIPS].map((clip) => ({ clip, playing: clip === 'idle', loop: !!LOOPS[clip], weight: 1, speed: 1 }))
   })
 
+  // ── the fire in his eyes, as models on his armature (EYE_FIRE 'model'): the scene's material put on once ──
+  if (EYE_FIRE === 'model') {
+    for (let n = 0; n <= 3; n++) {
+      const e = engine.addEntity()
+      // (hidden by a speck of a scale, not by visibility: a model made visible again drew a moment without our material)
+      Transform.create(e, { parent: boss, scale: FIRE_SPECK })
+      GltfContainer.create(e, { src: `assets/models/boss-fire-${n}.glb`, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+      Animator.create(e, { states: [...BOSS_CLIPS, ...VILLAIN_CLIPS].map((clip) => ({ clip, playing: clip === 'idle', loop: !!LOOPS[clip], weight: 1, speed: 1 })) })
+      GltfNodeModifiers.create(e, { modifiers: [{ path: '', material: eyeFireTinted(WHITE_FIRE, n === 0) }] })
+      fireModels.push(e)
+    }
+  }
+  // ── the blaze in his sockets while his skull is down in the tantrum's hold (with the scene's fire, EYE_FIRE 'scene'):
+  // the full model fire (assets/models/boss-fire-3.glb), playing his clips in step, shown only inside that hold ──
+  if (EYE_FIRE === 'scene' && HOLD_BLAZE) {
+    const e = engine.addEntity()
+    Transform.create(e, { parent: boss, scale: FIRE_SPECK })
+    GltfContainer.create(e, { src: 'assets/models/boss-fire-3.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+    Animator.create(e, { states: [...BOSS_CLIPS, ...VILLAIN_CLIPS].map((clip) => ({ clip, playing: clip === 'idle', loop: !!LOOPS[clip], weight: 1, speed: 1 })) })
+    GltfNodeModifiers.create(e, { modifiers: [{ path: '', material: eyeFireTinted(WHITE_FIRE) }] })
+    VisibilityComponent.create(e, { visible: false })
+    fireModels.push(e)
+    holdBlazeE = e
+  }
   // ── the fire in his eyes: each eye's two cards flip through the painted flame (the eyes out of step) ──
   const fireFrame = (f: number) => {
     const c = f % 8
@@ -234,17 +258,39 @@ export function setupOffice() {
     }
     // the node modifiers on him, written when something changes: the cigar in his hand (its lit end repainted as an
     // ember coal, three heats: tools/make_cigar_coal.py) and, for a few frames after a blow, his whole body white-hot
-    if (flashWant !== flashShown || cigarStep !== cigarShown) {
+    const eyeKey = `${eyeShown},${eyeFire.r},${eyeFire.g},${eyeFire.b}`
+    if (flashWant !== flashShown || cigarStep !== cigarShown || skullShown !== skullWant || eyeKey !== eyeShownKey) {
       flashShown = flashWant
       cigarShown = cigarStep
+      skullShown = skullWant
+      eyeShownKey = eyeKey
       const t = Material.Texture.Common({ src: `assets/textures/cigar-held-${cigarStep}.png` })
       const cigar = { path: 'Boss/cigarHeld', material: { material: { $case: 'pbr' as const, pbr: { texture: t, emissiveTexture: t, albedoColor: Color4.create(0, 0, 0, 1), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 1, roughness: 0.3, castShadows: false } } } }
       const hot = { material: { material: { $case: 'pbr' as const, pbr: { albedoColor: Color4.create(1, 0.93, 0.8, 1), emissiveColor: Color3.create(1, 0.85, 0.6), emissiveIntensity: 6, roughness: 1 } } } }
-      GltfNodeModifiers.createOrReplace(boss, { modifiers: flashShown ? [{ path: '', ...hot }] : [cigar] })
+      // (and the skull's damage state: its own picture swapped on the node 'skull')
+      const skull = skullShown > 0 ? [{ path: 'Boss/skull', ...skullMaterial(skullShown) }] : []
+      // (the fire models (EYE_FIRE 'model'): the ember and glow whenever it burns, and the flames of its level; none in a white-hot flash)
+      fireModels.forEach((e, n) => {
+        const on = !flashShown && (n === 0 ? eyeShown >= 0 : n === eyeShown)
+        const k = on ? 1 : FIRE_SPECK.x
+        if (Transform.get(e).scale.x !== k) Transform.getMutable(e).scale = Vector3.create(k, k, k)
+      })
+      // (the white-hot flash names his body's parts one by one: on the whole model ('') it also lit the cards of every
+      // level of his eye fire, hidden or not, as solid orange squares)
+      const body = HOT_PARTS.map((path) => ({ path, ...hot }))
+      GltfNodeModifiers.createOrReplace(boss, { modifiers: flashShown ? body : [cigar, ...skull] })
     }
     if (flashLeft > 0) {
       flashLeft -= dt
       flashWant = flashLeft > 0
+    }
+    // (the hold's blaze: shown only while the fight says so, never in a white-hot flash)
+    if (holdBlazeE) {
+      // (out of the hold: invisible as well as a speck, since shrunk alone its cards still showed as patches by his face)
+      const on = holdBlaze && !flashWant
+      const k = on ? 1 : FIRE_SPECK.x
+      if (Transform.get(holdBlazeE).scale.x !== k) Transform.getMutable(holdBlazeE).scale = Vector3.create(k, k, k)
+      if (VisibilityComponent.get(holdBlazeE).visible !== on) VisibilityComponent.getMutable(holdBlazeE).visible = on
     }
     void f
     void frame
@@ -258,9 +304,34 @@ export function setupOffice() {
   })
 }
 
+/** the skull's damage: 0 as modelled, 1..3 after the third, sixth and ninth stomp (assets/textures/skull-d1..3.jpg, baked
+ *  pictures in the model's own UVs: the same material as the model's `skull-lit`, the picture swapped. The SDK's
+ *  emissive intensity of 2 is what matches the model's own factor 1 in the Explorer: at 1 the swapped skull read darker) */
+let skullWant = 0
+let skullShown = 0
+const skullMaterial = (n: number) => ({
+  material: { material: { $case: 'pbr' as const, pbr: {
+    albedoColor: Color4.create(0, 0, 0, 1), roughness: 0.38, metallic: 0,
+    emissiveTexture: Material.Texture.Common({ src: `assets/textures/skull-d${n}.jpg` }), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 2
+  } } }
+})
+export function setSkullDamage(n: number): void {
+  skullWant = Math.max(0, Math.min(3, n))
+}
+/** the three pictures loaded at the start (three quads far under the floor) so a swap never waits for them */
+export function preloadSkullDamage(): void {
+  for (let i = 1; i <= 3; i++) {
+    const e = engine.addEntity()
+    Transform.create(e, { position: Vector3.create(DESK.x, DESK.y - 60, DESK.z), scale: Vector3.create(0.01, 0.01, 0.01) })
+    MeshRenderer.setPlane(e)
+    Material.setPbrMaterial(e, { albedoColor: Color4.create(0, 0, 0, 1), emissiveTexture: Material.Texture.Common({ src: `assets/textures/skull-d${i}.jpg` }), emissiveColor: Color3.create(1, 1, 1), emissiveIntensity: 1 })
+  }
+}
 let flashLeft = 0
 let flashWant = false
 let flashShown = false
+/** the parts of his model a blow flashes white-hot (all but the cards of his eye fire) */
+const HOT_PARTS = ['Boss/bones', 'Boss/cigarHeld', 'Boss/cuffs', 'Boss/eyeballs', 'Boss/pharynx', 'Boss/skull', 'Boss/suit', 'Boss/throat', 'Boss/weave']
 let cigarStep = 0
 let cigarShown = -1
 /** how hot the coal of the cigar in his hand is: 0 between draws .. 2 on a draw (src/bossFx.ts runCigar) */
@@ -276,8 +347,36 @@ export function flashBoss(secs: number): void {
 let deskCigar: Entity | null = null
 /** the set's models by name (set-desk, set-lamp, set-props, ...): src/arena.ts dims them when the lamp goes out */
 export const setParts: Record<string, Entity> = {}
+/** where the fire of his eyes comes from. 'scene': the flipbook flames and glow drawn by src/eyeFx.ts (the published
+ *  fire). 'model': four models of fire cards on his own armature (assets/models/boss-fire-0..3.glb, level 0 the ember
+ *  and socket glow, 1..3 the flames), children of his entity, each with an Animator that plays his clips in step
+ *  (src/bossFight.ts writes every clip change to all five), shown and hidden whole (by scale); boss.glb has no fire of its own */
+export const EYE_FIRE = 'scene' as 'scene' | 'model'
+/** the four fire models (EYE_FIRE 'model'), level 0..3 */
+export const fireModels: Entity[] = []
+const FIRE_SPECK = Vector3.create(0.001, 0.001, 0.001)
+/** the full model fire in his sockets during the tantrum's hold (with the scene's fire) */
+const HOLD_BLAZE = true
+let holdBlazeE: Entity | null = null
+let holdBlaze = false
+/** the fight: show the hold's blaze now (src/bossFight.ts: only while his skull lies still in the hold) */
+export function setHoldBlaze(on: boolean): void {
+  holdBlaze = on
+}
+/** TEST: no embers or smoke rising off his eyes (false in play) */
+const TEST_NORISERS = false
 /** the colour of the fire in his eyes (src/arena.ts: white-blue in the last phase) */
+const EYE_FIRE_PAINTED = Color3.create(1, 0.82, 0.62)
 let eyeFire = Color3.create(1, 0.82, 0.62)
+let eyeShownKey = ''
+/** the model's fire drawn with the scene's own material: its atlas, in colour `c` (white: as painted; the last phase:
+ *  white-blue) */
+const WHITE_FIRE = Color3.create(1, 1, 1)
+function eyeFireTinted(c: Color3, ember = false) {
+  const t = Material.Texture.Common({ src: 'assets/textures/eyefire-atlas.png', wrapMode: TextureWrapMode.TWM_CLAMP })
+  // (the ember and the glow in his sockets at half strength: at full they covered each eyeball with an orange disc)
+  return { material: { $case: 'pbr' as const, pbr: { texture: t, emissiveTexture: t, alphaTexture: t, albedoColor: Color4.create(0, 0, 0, ember ? 0.5 : 1), emissiveColor: c, emissiveIntensity: ember ? 0.9 : 1.4, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false } } }
+}
 let eyeDirty = false
 export function setEyeColor(c: Color3): void {
   eyeFire = c
@@ -316,17 +415,29 @@ export function setEyeFire(level: number): void {
   eyeDirty = true
   const r = FIRE_RATES[Math.max(0, level)]
   if (fireEmbers) {
-    emitterOn(fireEmbers, level >= 0)
+    emitterOn(fireEmbers, level >= 0 && !TEST_NORISERS)
     const ps = ParticleSystem.getMutableOrNull(fireEmbers)
-    if (ps) ps.rate = r[0]
+    if (ps) ps.rate = risersQuiet ? 0 : r[0]
   }
   if (fireSmokeE) {
-    emitterOn(fireSmokeE, level >= 0)
+    emitterOn(fireSmokeE, level >= 0 && !TEST_NORISERS)
     const ps = ParticleSystem.getMutableOrNull(fireSmokeE)
-    if (ps) ps.rate = r[1]
+    if (ps) ps.rate = risersQuiet ? 0 : r[1]
   }
 }
 export const eyeFireLevel = () => eyeLevel
+/** in a close shot of him no embers or smoke rise off his eyes (they drift off outside his skull and read as a red blob
+ *  beside his head); `quiet` false puts them back at the fire's own rate */
+let risersQuiet = false
+export function quietRisers(quiet: boolean): void {
+  if (quiet === risersQuiet) return
+  risersQuiet = quiet
+  const r = FIRE_RATES[Math.max(0, eyeLevel)]
+  const e = fireEmbers ? ParticleSystem.getMutableOrNull(fireEmbers) : null
+  if (e) e.rate = quiet ? 0 : r[0]
+  const m = fireSmokeE ? ParticleSystem.getMutableOrNull(fireSmokeE) : null
+  if (m) m.rate = quiet ? 0 : r[1]
+}
 /** his fire flares up for `secs` (the tell of his eyes' beams) */
 export function flareEyes(secs: number): void {
   if (eyeLevel < 0) return

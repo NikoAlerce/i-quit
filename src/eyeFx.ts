@@ -11,7 +11,8 @@ import { Billboard, BillboardMode, engine, Entity, ParticleSystem, PBParticleSys
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { emitter, emitterOn } from './budget'
 import { crossed, lay, paint, park, quad, span, stream, TEX } from './fightFx'
-import { DESK, eyeColor, eyeFireLevel, eyeFlaring, eyeRisers } from './office'
+import { DESK, EYE_FIRE, eyeColor, eyeFireLevel, eyeFlaring, eyeRisers } from './office'
+import { camNow } from './fightCam'
 
 export type Eyes = { P: Vector3; N: Vector3; up: Vector3; head: Vector3 }
 
@@ -70,6 +71,13 @@ function frameOf(eyes: Eyes): { fwd: Vector3; up: Vector3 } {
   if (Vector3.dot(fwd, Vector3.subtract(mid, eyes.head)) < 0) fwd = Vector3.scale(fwd, -1)
   return { fwd, up }
 }
+let eyesQuiet = false
+/** the fire of his eyes is in models (src/office.ts EYE_FIRE 'model'): the table-placed flames and glow are off */
+const MODEL_FIRE = () => EYE_FIRE === 'model'
+/** close shots of him (the opening, the lobby): no flames and no glow of ours, only the model's own fire cards */
+export function quietEyes(q: boolean): void {
+  eyesQuiet = q
+}
 /** the fire of his eyes this frame (`eyes` null: he is nowhere to be seen) */
 export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
   fireT += dt
@@ -90,9 +98,15 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     const l = flare ? Math.min(3, level + 1) : level
     for (const f of eyeFires) emitter(f.flames, flameDef(l, c, flare))
   }
-  const on = !!eyes && (lv >= 1 || flare)
+  // (no flames in a directed close shot: thrown off as his head moves they trail outside his skull; the glow in the
+  // sockets is his fire there)
+  // (the flames are in the model now, on his eye bones: assets/models/boss.glb 'eyefire0'..'eyefire3', shown by
+  // src/office.ts; nothing of ours burns at his eyes any more, so nothing can trail behind his head)
+  const on = !MODEL_FIRE() && !!eyes && (lv >= 1 || flare) && !eyesQuiet
   for (const f of eyeFires) emitterOn(f.flames, on)
-  if (!eyes || lv < 0) {
+  // (in a close shot only the fire painted on his eyes inside the model shows: it rides on his bones, always in the
+  // sockets; these follow a table of them, and in a close shot any miss shows)
+  if (!eyes || lv < 0 || eyesQuiet) {
     for (const f of eyeFires) park(f.glow)
     return
   }
@@ -104,6 +118,11 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     const tr = Transform.getMutable(e)
     tr.parent = undefined
     tr.position = mid
+  }
+  // (and no glow on the socket walls either when the models' ember and flames are his fire)
+  if (MODEL_FIRE()) {
+    for (const f of eyeFires) park(f.glow)
+    return
   }
   const L = LEVELS[flare ? Math.min(3, level + 1) : level]
   ;[eyes.P, eyes.N].forEach((eye, i) => {
@@ -117,7 +136,13 @@ export function runEyeFire(eyes: Eyes | null, dt = 1 / 30): void {
     }
     const gt = Transform.getMutable(f.glow)
     gt.position = Vector3.add(eye, Vector3.scale(fwd, -GLOW_BACK))
-    const gs = L.glow * breathe
+    // (a flat glow turned to the camera: seen from the side it would stick out in front of his face, so it shrinks
+    // into the socket as the camera goes round to his profile)
+    const toCam = Vector3.normalize(Vector3.subtract(camNow(), eye))
+    const front = Math.max(0, Math.min(1, (Vector3.dot(fwd, toCam) - 0.15) / 0.6))
+    // (and never wider than the socket: a glow bigger than it showed past his skull's outline at the temple, a red
+    // blob outside his head in a close shot)
+    const gs = Math.min(0.85, L.glow * 0.55) * breathe * (0.22 + 0.78 * front)
     gt.scale = Vector3.create(gs, gs, 1)
     // the flames: born behind and over the ball (all round it at the top), leaving up and out of the socket
     const ft = Transform.getMutable(f.flames)

@@ -29,3 +29,8 @@ design
 
 art-src
 tools
+
+# not part of the scene
+tools
+agent
+skills-lock.json

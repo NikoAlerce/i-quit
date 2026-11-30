@@ -1,15 +1,14 @@
 // The office changes with the fight's phases (src/bossFight.ts calls `arena(phase)`):
 //   1  as the set was baked: the desk lamp's pool of light.
-//   2  his tantrum blows the lamp: it flickers and dies, the desk goes dark (the set's own baked pictures shown dimmer,
-//      assets/textures/lit-*.jpg, made by tools/extract-lit.mjs), and papers on the desk catch fire: three burning
-//      patches that stay (less safe floor), lighting the desk with his fire.
+//   2  papers on the desk catch fire: three burning patches that stay (less safe floor). (The desk going dark as the
+//      lamp dies, the set's baked pictures shown dimmer through GltfNodeModifiers, is switched off: DIM_SET.)
 //   3  the edges of the desk burn (a band along the front and both sides: the safe floor shrinks) and the fire in his
 //      eyes burns white-blue.
 // And the telephone of phase 3 (a surprise): it rings for a while; answer it (stand by it, press E) and it is HR on the
 // line: a heart back, and he is not pleased.
 import { Billboard, BillboardMode, engine, Entity, GltfNodeModifiers, Material, Transform } from '@dcl/sdk/ecs'
 import { Color3, Vector3 } from '@dcl/sdk/math'
-import { lay, park, quad, sfx, TEX } from './fightFx'
+import { park, quad, sfx, TEX } from './fightFx'
 import { burningEdges, clearBurns, spawnBurn } from './hazards'
 import { DESK, setEyeColor, setParts } from './office'
 
@@ -24,12 +23,19 @@ export const PHONE = Vector3.create(DESK.x + 19, DESK.y + 2.4, DESK.z + 1.5)
 
 const NODES: Record<string, string[]> = { 'set-desk': ['topL', 'topR', 'body', 'blotter'], 'set-lamp': ['lamp'], 'set-props': ['props'] }
 let lit = 1
+/** how bright the set would stay once the lamp is dead (with DIM_SET) */
+const DARK = 0.6
 let flicker = 0
 let phaseNow = 1
-let glow: Entity | null = null
 
+/** The set is no longer dimmed when the lamp dies (false). Swapped in through GltfNodeModifiers, the desk's own dimmed
+ *  pictures drew wrong in the Explorer (29 Nov 2026: the desk top and the blotter black or one flat colour, while the
+ *  lamp and the props took theirs fine), and the fight's floor must stay readable: wood grain, the green blotter, the
+ *  mug and the pens. Phase 2 keeps its burning papers and his fire. */
+const DIM_SET = false
 /** how bright the lamp-lit set shows (1 = as baked) */
 function dim(k: number): void {
+  if (!DIM_SET) k = 1
   if (Math.abs(k - lit) < 0.02) return
   lit = k
   for (const part in NODES) {
@@ -45,7 +51,7 @@ function dim(k: number): void {
         return {
           path: n,
           material: { material: { $case: 'pbr' as const, pbr: {
-            albedoColor: { r: 0, g: 0, b: 0, a: 1 }, emissiveTexture: t, emissiveColor: Color3.create(k, k * 0.92, k * 0.85),
+            albedoColor: { r: 0, g: 0, b: 0, a: 1 }, emissiveTexture: t, emissiveColor: Color3.create(k, k * 0.88, k * 0.76),
             emissiveIntensity: 1, roughness: 0.3, metallic: 0
           } } }
         }
@@ -65,7 +71,6 @@ export function arena(phase: number, fresh = false): void {
     setEyeColor(Color3.create(1, 0.82, 0.62))
     ringing = 0
     answered = false
-    if (glow) park(glow)
     return
   }
   if (phase === phaseNow) return
@@ -73,8 +78,9 @@ export function arena(phase: number, fresh = false): void {
   if (phase >= 2) {
     flicker = 1.6
     for (const p of PAPERS) spawnBurn(DESK.x + p.x, DESK.z + p.z, p.r, Infinity, 'paper')
-    if (!glow) glow = quad(TEX('glow'), Color3.create(1, 0.4, 0.1), 1.2, 0.45)
-    lay(glow, DESK.x, DESK.z - 1, 70, 34, 0, 0.04)
+    // (no glow laid over the whole desk any more: a 70 m sheet of orange 4 cm over the wood washed the desk top to one
+    // flat tan and left the blotter, which stands higher, as a black shape poking through it. The burning papers light
+    // their own patches.)
   }
   if (phase >= 3) {
     burningEdges(true)
@@ -112,7 +118,7 @@ export function setupArena(): void {
     if (flicker > 0) {
       flicker -= dt
       const on = flicker > 0 && Math.sin(flicker * 37) * Math.sin(flicker * 11) > 0.1
-      dim(flicker <= 0 ? 0.32 : on ? 1 : 0.25)
+      dim(flicker <= 0 ? DARK : on ? 1 : 0.3)
     }
     if (ringing > 0 && !answered) {
       ringing -= dt

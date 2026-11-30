@@ -14,7 +14,13 @@ import { DESK } from './office'
 import { sfx, Sfx } from './fightFx'
 
 export const VOICE = {
-  intro: { line: 'Nobody quits before midnight.', file: true, secs: 4.6 },
+  // (the story is the Firm's: nobody leaves it. 'intro' ("...before midnight") no longer fits and is never played)
+  nobody: { line: 'Nobody quits.', file: true, secs: 2.4 },
+  firm: { line: 'Nobody leaves the Firm.', file: true, secs: 4.1 },
+  // the player's own voice (plain, played the same way): said under the player's captions
+  'you-raise': { line: 'Boss... I want a raise.', file: true, secs: 4.5, who: 'you' },
+  'you-quit': { line: 'Then... I QUIT!', file: true, secs: 3.1, who: 'you' },
+  'you-out': { line: "I'm out.", file: true, secs: 2.6, who: 'you' },
   quit: { line: 'You... QUIT?!', file: true, secs: 2.7 },
   laugh: { line: 'Mwahahaha!', file: true, secs: 7.0 },
   denied: { line: 'DENIED.', file: true, secs: 2.15 },
@@ -28,28 +34,29 @@ export const VOICE = {
   skull: { line: 'My skull!', file: true, secs: 3.7 },
   regret: { line: 'You will regret that.', file: true, secs: 3.5 },
   named: { line: '{name}, you are FIRED.', file: true, secs: 4.3 },
+  midnight: { line: 'Welcome to the family... forever.', file: true, secs: 6.1 },
+  death: { line: 'It was... just business...', file: true, secs: 5.6 },
+  // not recorded yet and never called (they wait for their recordings): overtime, company, cleanout, wheeze, roar
   // not recorded yet: the subtitle, and the nearest fight cue
   overtime: { line: 'Overtime starts NOW.', file: false, secs: 2.5, cue: 'roar' },
-  company: { line: 'I AM this company!', file: false, secs: 2.5, cue: 'roar' },
+  company: { line: 'I AM the Firm!', file: false, secs: 2.5, cue: 'roar' },
   cleanout: { line: 'Clean out your desk.', file: false, secs: 2.5, cue: 'laugh' },
-  midnight: { line: 'Midnight. You are mine forever.', file: false, secs: 3, cue: 'laugh' },
-  death: { line: 'No... my quarterly numbers...', file: false, secs: 3, cue: 'roar' },
   wheeze: { line: '', file: false, secs: 2, cue: 'smoke' },
   roar: { line: '', file: false, secs: 2, cue: 'roar' }
-} as Record<string, { line: string; file: boolean; secs: number; cue?: Sfx }>
+} as Record<string, { line: string; file: boolean; secs: number; cue?: Sfx; who?: 'him' | 'you' }>
 export type VoiceId =
-  | 'intro' | 'quit' | 'laugh' | 'denied' | 'backtowork' | 'pay' | 'deadline' | 'paperwork' | 'fired' | 'smokebreak' | 'insolent'
+  | 'nobody' | 'firm' | 'you-raise' | 'you-quit' | 'you-out' | 'quit' | 'laugh' | 'denied' | 'backtowork' | 'pay' | 'deadline' | 'paperwork' | 'fired' | 'smokebreak' | 'insolent'
   | 'skull' | 'regret' | 'named' | 'overtime' | 'company' | 'cleanout' | 'midnight' | 'death' | 'wheeze' | 'roar'
 
 /** where the subtitle goes (bossFight.ts hands over its banner) */
-let show: (text: string, secs: number) => void = () => {}
+let show: (text: string, secs: number, who: 'him' | 'you') => void = () => {}
 const files = new Set<string>()
 let listed = false
 let speaker: Entity | null = null
 let busy = 0 // seconds until the line playing now ends
 let clock = 0
 
-export function setupVoice(banner: (text: string, secs: number) => void): void {
+export function setupVoice(banner: (text: string, secs: number, who: 'him' | 'you') => void): void {
   show = banner
   engine.addSystem((dt) => {
     clock += dt
@@ -76,7 +83,7 @@ export function say(id: VoiceId, name = '', force = false): void {
   if (busy > 0 && !force) return
   busy = v.secs + 0.3
   const text = v.line.replace('{name}', name || 'YOU')
-  if (text) show(text.toUpperCase(), Math.max(1.8, v.secs))
+  if (text) show(text.toUpperCase(), Math.max(1.8, v.secs), v.who ?? 'him')
   console.log(`[voice] ${id}`)
   const file = `assets/sounds/voice-${id}.ogg`
   const has = v.file && (!listed || files.size === 0 || files.has(file))

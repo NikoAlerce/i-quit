@@ -50,7 +50,12 @@ const mul = (a, b) => {
 }
 
 const FPS = 15
+/** the body's joints, in order (src/bossBody.ts BODY_JOINTS): the spine's foot, the chest, the neck; each arm's shoulder,
+ *  elbow, wrist and knuckles (P: his right, N: his left) */
+const BODY = ['spine', 'chest', 'neck', 'upperarmP', 'forearmP', 'handP', 'middleP1', 'upperarmN', 'forearmN', 'handN', 'middleN1']
+const BODY_FPS = 10
 const out = []
+const bodyOut = []
 for (const anim of gltf.animations) {
   const chans = anim.channels.map((c) => ({ node: c.target.node, path: c.target.path, t: read(anim.samplers[c.sampler].input), v: read(anim.samplers[c.sampler].output) }))
   const len = Math.max(...chans.map((c) => c.t[c.t.length - 1]))
@@ -91,6 +96,11 @@ for (const anim of gltf.animations) {
   // fall together when the cigar is hidden: its bone is scaled to nothing)
   for (let k = 0; k < n; k++) for (const p of pose(k / FPS, ['eyeP', 'eyeN', 'head@0,0.1,0', 'head', 'cigar@0,-0.075,0', 'cigar'])) nums.push(...p.map((v) => Math.round(v * 100) / 100))
   out.push(`  ${anim.name}: { len: ${len.toFixed(3)}, n: ${n}, p: [${nums.join(',')}] }`)
+  // his body for the colliders (src/bossBody.ts), 10 times a second: the joints the boxes run between
+  const bn = Math.floor(len * BODY_FPS) + 1
+  const bnums = []
+  for (let k = 0; k < bn; k++) for (const q of pose(k / BODY_FPS, BODY)) bnums.push(...q.map((v) => Math.round(v * 100) / 100))
+  bodyOut.push(`  ${anim.name}: { len: ${len.toFixed(3)}, n: ${bn}, p: [${bnums.join(',')}] }`)
 }
 const ts = `// The fire of the Boss's eyes in every clip, in the fight pivot's metres (x across, y up from the desk, z toward him),
 // sampled ${FPS} times a second: per sample the middle of the right eyeball (eyeP), the left's (eyeN), a point 2 m up his head's own up,
@@ -119,7 +129,34 @@ export function sockets(clip: string, t: number, loop = false): [number, number,
   return out
 }
 `
+const body = `// The Boss's body in every clip, for the colliders that make him solid (src/bossFight.ts bodyColliders): the
+// joints below in the fight pivot's metres (as src/bossSockets.ts), sampled ${BODY_FPS} times a second.
+// Written by tools/boss-sockets.mjs from assets/models/boss.glb: run it again after a new export.
+export const BODY_FPS = ${BODY_FPS}
+export const BODY_JOINTS = ${JSON.stringify(BODY)}
+export const BODY: Record<string, { len: number; n: number; p: number[] }> = {
+${bodyOut.join(',\n')}
+}
+const PER = BODY_JOINTS.length
+/** the joints of his body in \`clip\` at its own time \`t\` (looping clips wrap), pivot's metres (unturned) */
+export function bodyAt(clip: string, t: number, loop = false): [number, number, number][] {
+  const c = BODY[clip] ?? BODY.idle
+  const f = Math.min(c.n - 1, (loop ? ((t % c.len) + c.len) % c.len : Math.max(0, Math.min(c.len, t))) * BODY_FPS)
+  const i = Math.floor(f)
+  const j = Math.min(c.n - 1, i + 1)
+  const k = f - i
+  const out: [number, number, number][] = []
+  for (let q = 0; q < PER; q++) {
+    const a = (i * PER + q) * 3
+    const b = (j * PER + q) * 3
+    out.push([c.p[a] + (c.p[b] - c.p[a]) * k, c.p[a + 1] + (c.p[b + 1] - c.p[a + 1]) * k, c.p[a + 2] + (c.p[b + 2] - c.p[a + 2]) * k])
+  }
+  return out
+}
+`
 import('node:fs').then(({ writeFileSync }) => {
   writeFileSync(new URL('../src/bossSockets.ts', import.meta.url), ts)
   console.log('src/bossSockets.ts', ts.length, 'bytes')
+  writeFileSync(new URL('../src/bossBody.ts', import.meta.url), body)
+  console.log('src/bossBody.ts', body.length, 'bytes')
 })

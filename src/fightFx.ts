@@ -454,8 +454,18 @@ export function setupFightFx(): void {
   setupLift()
   // (and the marks' pool: a quad made in the middle of the fight draws a black square until its picture loads)
   while (decals.length < 18) decals.push({ e: quad(TEX('scorch'), Color3.Black(), 0, 0), left: 0, life: 1, tex: TEX('scorch'), color: Color3.Black(), glow: 0, shown: -1 })
-  for (const n of ['crack', 'pool', 'groove', 'firering', 'curtain', 'flow', 'flowcore', 'beam', 'impact', 'skullcrack', 'cracklight']) park(quad(TEX(n), Color3.Black(), 0, 0))
+  // (these only warm their pictures, so they are made one at a time from the third second, not in the first frame with
+  // everything else: src/preload.ts)
+  const warm = ['crack', 'pool', 'groove', 'firering', 'curtain', 'flow', 'flowcore', 'beam', 'impact', 'skullcrack', 'cracklight']
+  let warmT = -3
   engine.addSystem((dt) => {
+    if (warm.length) {
+      warmT += dt
+      if (warmT >= 0) {
+        warmT = -0.3
+        park(quad(TEX(warm.shift()!), Color3.Black(), 0, 0))
+      }
+    }
     for (const p of pops) {
       if (p.t >= p.len) continue
       p.t += dt

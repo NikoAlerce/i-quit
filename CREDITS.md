@@ -19,7 +19,7 @@ by the scripts in `tools/`.
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Source: https://sketchfab.com/3d-models/eyeball-photorealistic-5c4565daf20e488fad8e0e4335c5c60a
   Changes: the eyeball and iris only (the clear cornea left out), re-oriented, sized to the skull's orbits, thinned to
-  about 5,000 triangles an eye, the sclera's veins deepened and its white darkened, the iris turned to amber with a
+  about 5,000 triangles an eye, the sclera's veins deepened and its white darkened, the iris turned to ice blue with a
   painted glint, rigged to look around by the same script. These are the Boss's eyes.
 - **"Man Black Business Suit"** by Style3D CG (https://sketchfab.com/Style3DMeta), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -89,10 +89,11 @@ paper, gong).
 
 `fight-laugh.ogg` is the Boss's spoken laugh (below).
 
-## The Boss's voice (`assets/sounds/voice-*.ogg`)
+## The voices (`assets/sounds/voice-*.ogg`)
 
-- The lines were written for this game, spoken by Google's Gemini speech models (prebuilt voice "Algenib") and then
-  lowered, doubled an octave down and roughened by `tools/make_voice.py`. No recording of a person was used.
+- The lines were written for this game and spoken by Google's Gemini speech models (generative AI). The Boss is the
+  prebuilt voice "Algenib", then lowered, doubled an octave down and roughened by `tools/make_voice.py`; the player
+  (`voice-you-*.ogg`) is the prebuilt voice "Puck", only levelled. No recording of a person was used.
 
 ## The interface lettering (`assets/ui/type-*.png`)
 
@@ -106,14 +107,15 @@ paper, gong).
 - The office set (`assets/models/set-*.glb`): desk, lamp, telephone, ashtray and cigar, pen, nameplate, mug, papers,
   elevator and window, modelled, shaded and light-baked by `tools/blender/build_set.py` with no outside models or
   textures.
-- The Boss's eye fire, breath of fire, smoke, sparks, warnings and marks on the desk (`assets/textures/fire-sheet.png`,
+- The cover art (`images/scene-thumbnail.png`): the Boss's own model relit and rendered in Blender by
+  `tools/blender/build_poster.py`.
+- The Boss's eye fire (flames inside his model, `assets/textures/eyefire-atlas.png`), breath of fire, smoke, sparks, warnings and marks on the desk (`assets/textures/fire-sheet.png`,
   `assets/textures/fx-*.png`) and the night window (`assets/textures/night-*`), drawn by code in `tools/make_*.py` and
   `tools/build-fx.py`.
 - (The first sound effects were synthesised by `tools/make_fight_sounds.py`; none of its sounds are in the game any more, see
   "Sound effects" above.)
 - The interface pieces (`assets/ui/*.png`: life bar, clock, hearts, sigils, smoke, damage overlays), rendered by
   `tools/ui2_art.py` and `tools/blender/ui2_*.py`.
-- The scene thumbnail (`images/scene-thumbnail.png`): a crop of an in-game capture.
 
 ## Not shipped: `design/`
 

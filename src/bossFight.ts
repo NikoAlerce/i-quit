@@ -1,7 +1,9 @@
 // The fight with the Boss: one fight for everyone in the scene (src/fightNet.ts says how it is shared).
 //
-// You came to quit. Click him to hand in your notice and he will not let you leave before midnight. Nine blows win,
-// three in each of three phases. You never hit him freely.
+// The Boss runs the Firm like a family. You came up to ask for a raise; he laughs; you quit; and nobody walks out of
+// the Firm. The only way out is the elevator behind him, and it locks at midnight: get past him before it does (six
+// blows, two in each of three phases; you never hit him freely) or belong to the Firm for good. The lobby holds on
+// him until you click; the opening tells it (beginIntro).
 //
 // ── The loop: survive and provoke, then punish a short earned window ──
 //   1  He runs a fixed chain of attacks per phase; every one is aimed, telegraphed (his pose and a mark on the desk)
@@ -60,13 +62,13 @@
 //      FLICK, ROLL x2, STAMP, STAMP, SLAM (feint, 2 rings), SWEEP L, SWEEP R.
 //   3  rage; the desk's edges burn, his eye-fire turns white-blue, the telephone rings (answer it: a heart back).
 //      FLICK, ROLL x3 + EYES, STAMP, STAMP, SLAM (feint, 3 rings), SWEEP R, SWEEP L, BREATH (cover), SMOKE.
-// The ninth stomp: the death cinematic and the elevator.
+// The sixth stomp: the death cinematic and the elevator.
 //
-// Hearts are each player's own: three, one back at each phase change; hurt, nothing hurts you for MERCY (1 s; a blue
-// pool of light blinks at your feet), and nothing else changes: you keep your place and the controls. A player with
+// Hearts are each player's own: three, one back at each phase change; hurt, nothing hurts you for MERCY (2 s; your
+// avatar blinks), and nothing else changes: you keep your place and the controls. A player with
 // none is FIRED: down on the desk, out of the fight, until a teammate reaches them (back with one heart). With nobody
 // left standing, or at midnight (five minutes of fighting), the fight starts again at once. More players: more embers
-// in a volley, shorter windows; never more than nine blows. With two or more, a gold PIN ring appears by his head in
+// in a volley, shorter windows; never more than six blows. With two or more, a gold PIN ring appears by his head in
 // the tantrum: a player standing on it holds his head down up to PIN_HOLD seconds longer while another climbs.
 // The scene films the fight (src/fightCam.ts): a wide shot holding the desk and his skull, directed shots for the
 // moments that matter.
@@ -81,7 +83,7 @@
 //   state        'wait' (typing, waiting for your notice) | 'intro' | 'idle' | 'windup' (a move is coming) |
 //                'strike' (it landed) | 'rest' (his skull is down: stomp it) | 'lean' (he gloats) | 'stagger' (he reels) |
 //                'down' (unused now) | 'rise' (a phase's rage) | 'dying' | 'won' | 'fired'
-//   phase 1..3, hp / maxHp (9 blows), hearts, clock (seconds to midnight), banner + bannerLeft (his words),
+//   phase 1..3, hp / maxHp (BLOWS: 6), hearts, clock (seconds to midnight), banner + bannerLeft (his words),
 //   hurtFlash (seconds of red after you are hit), stagger (unused now, 0)
 //   maxHearts    3
 //   staggerMax   3 (unused now)
@@ -94,15 +96,15 @@
 //   windowLeft / windowMax   seconds left of that chance, and its length (for a draining bar)
 //   hitFlash     seconds of a white flash: a blow landed
 //   shake        0..1, how hard the screen should shake (decays by itself)
-//   hits         blows landed on him this run (counts up; 9 wins), lastHit: the kind of the last one ('stomp')
+//   hits         blows landed on him this run (counts up; BLOWS wins), lastHit: the kind of the last one ('stomp')
 //   elapsed      seconds of fighting this run
 //   round        how many chains of moves he has made this run
 //   runs, wins   attempts and victories this session; best: the fastest win this session in seconds (0 = none)
 //   cinematic    true while a cinematic camera is showing (hide or letterbox the HUD)
 //   result       '' | 'won' | 'fired' for the run that just ended
 //   clockedOut   the time on the clock when you won, e.g. '11:58:12 PM'
-//   NEW (the nine-blow fight):
-//   phaseHits    blows landed in this phase (0..3); hitsPerPhase 3
+//   NEW (the six-blow fight):
+//   phaseHits    blows landed in this phase (0..2); hitsPerPhase PER_PHASE (2)
 //   prompt       what to do right now ('CLICK TO GRAB'), '' = none
 //   aimOn, aimX, aimY, aimHot   the throw's reticle (see the cold stub)
 //   crew         players in the fight; down: this player is FIRED and waiting for a teammate; teamDown: how many are
@@ -114,18 +116,21 @@ import {
   pointerEventsSystem, PointerLock, PrimaryPointerInfo, Transform, UiCanvasInformation, AvatarModifierArea, AvatarModifierType, Billboard, BillboardMode
 } from '@dcl/sdk/ecs'
 import { Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
-import { movePlayerTo } from '~system/RestrictedActions'
-import { DESK, eyeFireLevel, flareEyes, flashBoss, mugAtHome, setEyeFire, setParts } from './office'
+import { movePlayerTo, triggerEmote } from '~system/RestrictedActions'
+import { DESK, eyeFireLevel, fireModels, flareEyes, setHoldBlaze, quietRisers, flashBoss, mugAtHome, preloadSkullDamage, setEyeFire, setParts, setSkullDamage } from './office'
 import { bossBreath, bossSmoke, breathAt, cigarInHand, runCigar, runJet } from './bossFx'
-import { beams, clearGroove, Eyes, grooveBreak, grooveBurns, grooveTo, prewarmEyeFx, runEyeFire, runGroove } from './eyeFx'
-import { sockets } from './bossSockets'
+import { beams, clearGroove, Eyes, quietEyes, grooveBreak, grooveBurns, grooveTo, prewarmEyeFx, runEyeFire, runGroove } from './eyeFx'
+import { sockets, SOCKETS } from './bossSockets'
+import { bodyAt } from './bossBody'
+import { Device, forceMobile } from './device'
+import { tapped, setupTouch, uiTap } from './touch'
 import {
   burst, crackLight, decal, elevatorLight, felt, showLift, emitterOn, fireOn, flash, laneFire, lay, park, quad, setupFightFx, sfx, shockwave, smokeStretch,
   spotFire, embersAt, heatGlow, splashFire, TEX, warnCloser, warnEmbers, warnLane, warnRing
 } from './fightFx'
 import { cameraKick, cameraPunch, cinematic, endCinematic, followPose, Framing, inCinematic, pinPlayer, rayOf, screenOf, setupFightCam, stageCamera, WIDE_FOV } from './fightCam'
 import {
-  BACK_Z, anyLive, burningAt, carryStub, clearEmbers, hazardsPhase, mugComing, stubComing, wavesNow, clearHeight, FRONT_Z, SIDE_X, THROW_G, throwStub, clearHazards, coldEmber, propSwatted, swatProp, threatAt, EDGE_X, EDGE_Z, LANES, mugResting, nextPass, prewarmHazards, runHazards, spawnRing, spawnBurn, spawnEmber, spawnMug, spawnRoller,
+  BACK_Z, anyLive, BURN_GRACE, burningAt, jumpPass, rollersComing, stubsFalling, carryStub, clearEmbers, hazardsPhase, mugComing, stubComing, wavesNow, clearHeight, FRONT_Z, SIDE_X, THROW_G, throwStub, clearHazards, coldEmber, propSwatted, swatProp, threatAt, EDGE_X, EDGE_Z, LANES, mugResting, nextPass, prewarmHazards, runHazards, spawnRing, spawnBurn, spawnEmber, spawnMug, spawnRoller,
   spawnWave, takeColdEmber
 } from './hazards'
 import { amDriver, fight, fightW, FightShared, myAddress, myReport, myReportR, positionOf, roster, setupFightNet } from './fightNet'
@@ -147,11 +152,17 @@ type Chance = '' | 'fists' | 'skull' | 'spring' | 'ember' | 'exposed'
  *  clock is 250 s (his 20 s theft comes out of it): the latest possible win ends at about 4:47. The HUD shows the clock
  *  as the five minutes from 11:55 to midnight (it runs a fifth fast). */
 export const FIGHT_SECS = 250
+/** blows to win, and how many in each of the three phases (the phase changes after blows 2 and 4; his skull shows a
+ *  damage state at 2, 4 and 6). Nine (three a phase) was far too long for a person (29 Nov 2026). */
+export const BLOWS = 6
+export const PER_PHASE = 2
+/** the most hearts a player can have (mercy's top level); the HUD's row is made for this many */
+export const MAX_HEARTS = 6
 export const Fight = {
   state: 'wait' as State,
   phase: 1 as Phase,
-  hp: 9,
-  maxHp: 9,
+  hp: BLOWS,
+  maxHp: BLOWS,
   hearts: 3,
   /** seconds left until midnight */
   clock: FIGHT_SECS,
@@ -160,10 +171,17 @@ export const Fight = {
   /** a line for the middle of the screen, and how long it stays */
   banner: '',
   bannerLeft: 0,
+  /** who says the line: him (his fire) or you (the lamp's light) */
+  bannerWho: 'him' as 'him' | 'you',
+  /** seconds left of the story's stakes on screen (after his threat in the opening) */
+  stakes: 0,
+  /** the screen fades to black and back (0..1): the safety net putting you back on the desk */
+  fade: 0,
+  stakesMax: 1,
   /** the screen flashes red when you are hit */
   hurtFlash: 0,
   stagger: 0,
-  maxHearts: 3,
+  maxHearts: 4,
   staggerMax: 3,
   hint: '',
   hintLeft: 0,
@@ -191,9 +209,9 @@ export const Fight = {
   cinematic: false,
   result: '' as '' | 'won' | 'fired',
   clockedOut: '',
-  // ── the nine-blow fight ──
+  // ── the six-blow fight ──
   phaseHits: 0,
-  hitsPerPhase: 3,
+  hitsPerPhase: PER_PHASE,
   prompt: '',
   /** the throw's reticle: shown while this player carries the cold stub, at (aimX, aimY) of the screen (0..1 from the
    *  top-left); aimHot: it is on his skull */
@@ -222,16 +240,25 @@ const CHAINS: Record<Phase, Step[]> = {
   1: [{ m: 'flick' }, { m: 'roll', n: 1 }, { m: 'slam', n: 1 }],
   2: [
     { m: 'flick' }, { m: 'roll', n: 2 }, { m: 'stamp' }, { m: 'stamp' }, { m: 'slam', n: 2, feint: true }, { m: 'sweep', side: -1 },
-    { m: 'sweep', side: 1 }
+    { m: 'sweep', side: 1 }, { m: 'eyes' }
   ],
   3: [
-    { m: 'flick' }, { m: 'roll', n: 3, eyes: true }, { m: 'stamp' }, { m: 'stamp' }, { m: 'slam', n: 3, feint: true },
-    { m: 'sweep', side: 1 }, { m: 'sweep', side: -1 }, { m: 'breath', cover: true }, { m: 'smoke' }
+    { m: 'flick' }, { m: 'roll', n: 2 }, { m: 'stamp' }, { m: 'stamp' }, { m: 'slam', n: 2, feint: true },
+    { m: 'sweep', side: 1 }, { m: 'eyes' }, { m: 'breath', cover: true }, { m: 'smoke' }
   ]
 }
 /** the first chain of every run teaches, one thing at a time: jump a slow rack, step off a pound's mark and jump its
  *  shockwave, send the cold ember back; with that the gauge is full and his first tantrum shows the rest */
 const LESSON: Step[] = [{ m: 'roll', n: 1, lesson: true }, { m: 'slam', n: 1, lesson: true }, { m: 'flick', lesson: true }]
+/** every phase's first lap shows what is new in it (Niko, 30 Nov 2026: no mechanic may be missed in a win). Phase 3's
+ *  first lap opens with what is new in it (his breath, the mug to hide behind; the wall of smoke), then the
+ *  chain as always: with two blows a phase, a lap that opened with the flick could reach his tantrum (the ember sent
+ *  back) before they ever showed */
+const SHOWCASE3: Step[] = [{ m: 'breath', cover: true }, { m: 'smoke' }, { m: 'eyes' }, ...CHAINS[3].filter((q) => q.m !== 'breath' && q.m !== 'smoke' && q.m !== 'eyes')]
+/** and phase 2's: his fist, his arm and the beams of his eyes first (with two blows a phase they could all be skipped) */
+const SHOWCASE2: Step[] = [{ m: 'stamp' }, { m: 'sweep', side: -1 }, { m: 'eyes' }, { m: 'flick' }, { m: 'roll', n: 2 }, { m: 'stamp' }, { m: 'slam', n: 2, feint: true }, { m: 'sweep', side: 1 }]
+/** how many steps open those laps (nothing fills his gauge before they are done: every one is shown) */
+const SHOW_N = 3
 /** TEST: the player jumps by itself at the moment the next roller, shockwave or arm passes ('ideal'), 0.3 s before
  *  ('early') or after ('late'): proves the dodge windows ('off' in play) */
 const TEST_AUTOJUMP: 'off' | 'ideal' | 'early' | 'late' = 'off'
@@ -240,8 +267,21 @@ const TEST_AUTOJUMP: 'off' | 'ideal' | 'early' | 'late' = 'off'
  *  and goes to the cold stub at a person's pace (0.8 s, then 7 m/s) and sends it back: with TEST_AUTOJUMP 'ideal' and
  *  a script that answers the phone and climbs, a whole run with the real rules (false in play) */
 const TEST_AUTOPLAY = false
+/** TEST: a player played by the scene itself, with a person's limits: it reacts `react` s after a thing shows, times its
+ *  jumps within +-`jitter` s of the right moment, walks and runs no faster than an avatar (6.5 m/s, in small steps),
+ *  throws the stub with `aim` m of error, and climbs with real jumps. It acts through what a person uses (the test jump,
+ *  the grab and the throw, movePlayerTo steps). Each run's result is logged ([bot] run). null in play. */
+const TEST_BOT: Bot | null = null
+/** the bots' players: competent { react: 0.3, jitter: 0.08, aim: 0.6 }; first-timer { react: 0.55, jitter: 0.15,
+ *  aim: 1.2 }; casual { react: 0.7, jitter: 0.2, aim: 1.2, miss: 1 / 3, slow: 1.2 } (misses one throw in three, starts
+ *  the climb 2.4 s late, the long way, and stops 1.2 s on his arm before the hop onto his skull) */
+type Bot = { react: number; jitter: number; aim: number; name: string; miss?: number; slow?: number }
 /** TEST: in the tantrum's hold, a camera close on his neck from in front and to the players' left (false in play) */
 const TEST_NECKCAM = false
+/** TEST: the camera close on his face all the time, from in front or from his left ('' in play) */
+const TEST_EYECAM: '' | 'face' | 'side' = ''
+/** TEST: the fire in his eyes held at this level, -1..3, or 9: cycling 0..3 (null in play) */
+const TEST_EYELEVEL: number | null = null
 /** TEST: three more "players" (plain positions, nothing drawn) spread on the desk, fed to the camera's framing, to see
  *  that four players stay in frame (false in play) */
 const TEST_DUMMIES = false
@@ -256,11 +296,18 @@ const TEST_PHASE: Phase = 1
 const TEST_HITS = 1
 /** TEST: nothing hurts the player (false in play) */
 const TEST_GOD = false
-/** seconds on the desk before he notices you anyway */
-const AUTO_START = 40
+/** TEST: a scene reload starts at the lobby (the shared night otherwise carries on through a reload) */
+const TEST_LOBBY = false
+let lobbyForced = false
+const TEST_MERCY: number | null = null // the mercy level forced (0-3; null: earned by losing)
+/** TEST: play the phone's way on this computer (walk onto the stub to take it, a click throws it at his head) (false in play) */
+const TEST_PHONE = false
+/** the phone's way of playing: no mouse (the stub is taken by walking onto it and thrown at his head by a tap) */
+const touch = () => Device.mobile
 
-const SPEED: Record<Phase, number> = { 1: 0.85, 2: 1.0, 3: 1.15 } // how fast his clips play
-/** THE RAMP: how much harder each of his attacks gets with every blow landed (0 to 8), on top of the phase's own
+const SPEED: Record<Phase, number> = { 1: 0.8, 2: 1.0, 3: 1.1 } // how fast his clips play
+/** THE RAMP: how much harder each of his attacks gets with every blow landed (0 to BLOWS - 1: blows 0-1 are phase 1, the gentle
+ *  tutorial; the nine-blow ramp's rows 0, 2, 3, 4, 5, 6, so it peaks two steps below where the old one did), on top of the phase's own
  *  numbers: one place to tune the fight's rise. roll: the pens' speed; racks: extra racks; both: pens from both sides
  *  at once (alternate lanes); wave: shockwaves' speed; waves: extra shockwaves (slam, tantrum); stubs: extra stubs;
  *  near: how close the extra stubs may land to a player (m); tell: his pounds' and sweeps' clip speed (a shorter
@@ -268,38 +315,82 @@ const SPEED: Record<Phase, number> = { 1: 0.85, 2: 1.0, 3: 1.15 } // how fast hi
  *  breath: the breath's arc */
 const RAMP = [
   { roll: 1.0, racks: 0, both: false, wave: 1.0, waves: 0, stubs: 0, near: 6.5, tell: 1.0, feint: false, beam: 1.0, breath: 1.0 },
-  { roll: 1.04, racks: 0, both: false, wave: 1.03, waves: 0, stubs: 0, near: 6.5, tell: 1.02, feint: false, beam: 1.01, breath: 1.0 },
-  { roll: 1.08, racks: 0, both: false, wave: 1.06, waves: 0, stubs: 1, near: 6.0, tell: 1.04, feint: false, beam: 1.02, breath: 1.0 },
-  { roll: 1.12, racks: 0, both: false, wave: 1.09, waves: 0, stubs: 1, near: 5.5, tell: 1.06, feint: false, beam: 1.03, breath: 1.05 },
-  { roll: 1.16, racks: 1, both: false, wave: 1.12, waves: 0, stubs: 1, near: 5.0, tell: 1.08, feint: false, beam: 1.04, breath: 1.08 },
-  { roll: 1.2, racks: 1, both: false, wave: 1.15, waves: 1, stubs: 2, near: 4.5, tell: 1.1, feint: true, beam: 1.05, breath: 1.1 },
-  { roll: 1.25, racks: 1, both: true, wave: 1.18, waves: 1, stubs: 2, near: 4.0, tell: 1.13, feint: true, beam: 1.06, breath: 1.14 },
-  { roll: 1.3, racks: 2, both: true, wave: 1.22, waves: 1, stubs: 3, near: 3.6, tell: 1.16, feint: true, beam: 1.07, breath: 1.18 },
-  { roll: 1.36, racks: 2, both: true, wave: 1.26, waves: 2, stubs: 3, near: 3.2, tell: 1.2, feint: true, beam: 1.08, breath: 1.22 }
+  { roll: 1.0, racks: 0, both: false, wave: 1.0, waves: 0, stubs: 0, near: 6.5, tell: 1.0, feint: false, beam: 1.0, breath: 1.0 },
+  { roll: 1.03, racks: 0, both: false, wave: 1.02, waves: 0, stubs: 0, near: 6.5, tell: 1.02, feint: false, beam: 1.01, breath: 1.0 },
+  { roll: 1.05, racks: 0, both: false, wave: 1.04, waves: 0, stubs: 1, near: 6.0, tell: 1.03, feint: false, beam: 1.02, breath: 1.03 },
+  { roll: 1.07, racks: 0, both: false, wave: 1.06, waves: 0, stubs: 1, near: 6.0, tell: 1.04, feint: false, beam: 1.02, breath: 1.05 },
+  { roll: 1.1, racks: 1, both: false, wave: 1.08, waves: 0, stubs: 1, near: 5.5, tell: 1.05, feint: true, beam: 1.03, breath: 1.06 }
 ]
-const ramp = () => RAMP[Math.max(0, Math.min(8, Fight.hits))]
-const PAUSE: Record<Phase, number> = { 1: 0.8, 2: 0.6, 3: 0.45 } // breath between moves
+/** MERCY, never said on screen: each run a player loses since their last win pulls the ramp's multipliers toward 1
+ *  (its extra racks, waves and stubs toward none, its closest landing toward the first blow's) and lengthens his
+ *  tells (his pounds' and sweeps' clips, and the time he holds the aim still); five hearts from the start (every move of his is shown now: more
+ *  to survive), a sixth from the 1st loss, from the 2nd a quicker temper (the rage gauge fills faster: he exposes his skull sooner). A win resets it. In a group:
+ *  the gentlest owed among the players here (the driver writes it into each run) */
+const KINDNESS = [
+  { pull: 0, tell: 0, hearts: 5, rage: 1 },
+  { pull: 0.15, tell: 0.1, hearts: MAX_HEARTS, rage: 1 },
+  { pull: 0.3, tell: 0.2, hearts: MAX_HEARTS, rage: 1.15 },
+  { pull: 0.45, tell: 0.3, hearts: MAX_HEARTS, rage: 1.3 }
+]
+let losses = 0 // this player's lost runs since their last win
+let lossRun = -1 // the last run counted for it (a loss or a win, once each)
+const mercyLvl = () => Math.max(0, Math.min(3, TEST_MERCY ?? fight().easy ?? 0))
+const mercy = () => KINDNESS[mercyLvl()]
+const rampKind = new Map<number, (typeof RAMP)[number]>()
+const ramp = () => {
+  const i = Math.max(0, Math.min(BLOWS - 1, Fight.hits))
+  const lv = mercyLvl()
+  if (lv === 0) return RAMP[i]
+  const key = lv * 10 + i
+  let r = rampKind.get(key)
+  if (!r) {
+    const a = RAMP[i]
+    const { pull, tell } = KINDNESS[lv]
+    const k = (v: number) => 1 + (v - 1) * (1 - pull)
+    const n = (v: number) => Math.round(v * (1 - pull))
+    r = {
+      ...a,
+      roll: k(a.roll),
+      racks: n(a.racks),
+      wave: k(a.wave),
+      waves: n(a.waves),
+      stubs: n(a.stubs),
+      near: a.near + (RAMP[0].near - a.near) * pull,
+      tell: k(a.tell) / (1 + tell),
+      beam: k(a.beam),
+      breath: k(a.breath)
+    }
+    rampKind.set(key, r)
+  }
+  return r
+}
+const PAUSE: Record<Phase, number> = { 1: 0.5, 2: 0.4, 3: 0.3 } // breath between moves (short: every blow must fit the clock)
 // ── the RAGE gauge: what provokes him, how much (1 = a tantrum) ──
 const RAGE = {
-  ember: 0.7, // his cold ember sent back into his face (after a tantrum: one ember is a full gauge again)
-  bait: 0.4, // his fist (stamp or slam) brought down on fire: a player stood there and stepped away in time
-  clean: 0.45, // a whole chain of his moves with nobody hurt (with one ember: a full gauge)
-  hurt: -0.1, // each time he hurts somebody
-  after: 0.4, // where it starts again after a tantrum (stomped or not): one ember from full
-  start: 0.3 // where it starts a run: the lesson's one ember fills it
+  ember: 0.8, // his cold ember sent back into his face (after a tantrum: one ember is a full gauge again, even after he hurt you twice)
+  dodge: 0.12, // each attack of his that hurts nobody
+  miss: 0.35, // thrown at him and missed: he laughs, but the cheek of it still gets to him (a missed throw no longer costs a whole lap)
+  bait: 0.6, // his fist (stamp or slam) brought down on fire: a player stood there and stepped away in time
+  clean: 0.7, // a whole chain of his moves with nobody hurt (with one ember: a full gauge)
+  hurt: -0.03, // each time he hurts somebody
+  after: 0.5, // where it starts again after a tantrum (stomped or not): one ember from full (a little more: the showcase laps take time)
+  start: 0.4 // where it starts a run: the lesson's one ember fills it
 }
+/** his attacks (what `dodge` counts) */
+const ATTACKS = new Set(['roll', 'slam', 'stamp', 'flick', 'sweep', 'eyes', 'breath', 'smoke'])
+let hurtInSeq = -1
 /** TEST: the gauge starts here every run (0 in play) */
 const TEST_RAGE = 0
 // ── his TANTRUM: the animator's `tantrum` clip (295 frames at 30 fps, read with tools/boss-bones.mjs): pounds land at
 //    frames 18, 32, 46; roars 56-84; collapses 86-94; HOLDS 100-250 (100 and 250 are the same pose); upright at 295 ──
 const TANTRUM = { pounds: [18 / 30, 32 / 30, 46 / 30], roar: 56 / 30, down: 94 / 30, hold: 100 / 30, holdEnd: 250 / 30, len: 295 / 30 }
-const POUNDS: Record<Phase, number> = { 1: 2, 2: 2, 3: 3 } // how many shockwaves his pounding sends
+const POUNDS: Record<Phase, number> = { 1: 1, 2: 2, 3: 3 } // how many shockwaves his pounding sends
 const TANTRUM_SPEED = 1.3 // (pacing: the pounding and the collapse a little faster; the hold runs at its own pace)
 const WAVE_BEAT = 1.15 // seconds between them (a jump lasts about one)
 /** where the pounding lands (between his fists, pivot's metres) */
 const POUND_MID = Vector3.create(0, 0, -9) // between his fists, which land at (+-5.1, 0, -9.0)
 const SLUMP_TIP = 0 // the clip does it all (kept to tip a placeholder pose)
-const SLUMP_T: Record<Phase, number> = { 1: 9, 2: 8, 3: 7 } // seconds his skull stays down (time to run to his forearm from anywhere and climb)
+const SLUMP_T: Record<Phase, number> = { 1: 12, 2: 11, 3: 10 } // seconds his skull stays down (time to run to his forearm from anywhere and climb)
 const PIN_HOLD = 3 // a second player on the pin keeps it down this much longer at most
 /** the hold (third export): he lies with his head on its right cheek on the desk, face and burning sockets toward the
  *  players, body slid 1.2 m to his right. The stomp is on his LEFT TEMPLE, facing up: top at (1.72, 3.65, -10.99),
@@ -324,7 +415,7 @@ const PIN_AT = Vector3.create(-11, 0, -12)
 //    lifted 136, idle 160. Where the fist lies on the desk (wrist bone at the impact, the knuckles 2 m on) ──
 const POUND = { at: 44 / 30, planted: 49 / 30, lift: 124 / 30, len: 160 / 30 }
 const POUND_FIST: Record<string, Vector3> = { poundP: Vector3.create(1.2, 0, -11.4), poundN: Vector3.create(-1.2, 0, -11.4) } // the closed fist's middle (wrist -9.6, knuckles -11.4)
-const POUND_R = 3.2 // what the fist itself hurts round where it lands
+const POUND_R = 2.7 // what the fist itself hurts round where it lands
 /** in the pound's hold he lifts his face and glares at the players */
 const POUND_SKULL = Vector3.create(-0.4, 12.1, -9.2)
 const POUND_HOLD_SPEED = 2.5 // the planted part of the clip runs this much faster (he does not wait there long)
@@ -332,12 +423,14 @@ const POUND_HOLD_SPEED = 2.5 // the planted part of the clip runs this much fast
 const JUMP_CLIMB = { jumpHeight: 3.0, runJumpHeight: 3.1, doubleJumpHeight: 0 }
 /** the jump while he attacks: low enough that what rolls, runs or sweeps at you is cleared only near the top of it */
 const JUMP_FIGHT = { jumpHeight: 1.6, runJumpHeight: 1.6, doubleJumpHeight: 0 } // desk (0) to temple (3.65): no; forearm (1.92) to temple: yes
-const COLD_LIFE: Record<Phase, number> = { 1: 7, 2: 7.5, 3: 6.5 }
+const COLD_LIFE: Record<Phase, number> = { 1: 11, 2: 12, 3: 12 }
 const BURN_LIFE: Record<Phase, number> = { 1: 6, 2: 7, 3: 9 }
 const TRACK: Record<Phase, number> = { 1: 1.3, 2: 1.15, 3: 0.9 } // seconds a stamp's shadow follows you
-const WAVE_SPEED: Record<Phase, number> = { 1: 6.5, 2: 9, 3: 11.5 } // (phase 1 slow enough to read and jump)
+const WAVE_SPEED: Record<Phase, number> = { 1: 5.5, 2: 8, 3: 9.5 } // (phase 1 slow enough to read and jump)
+/** the beat between a fist landing and its shockwave bursting out */
+const WAVE_BEAT_OUT = 0.8
 const WAVE_GAP: Record<Phase, number> = { 1: 1.2, 2: 1.15, 3: 0.85 }
-const ROLL_SPEED: Record<Phase, number> = { 1: 8.5, 2: 10.5, 3: 12 }
+const ROLL_SPEED: Record<Phase, number> = { 1: 7.5, 2: 9.5, 3: 11 }
 // the scythe (clips scytheL / scytheR, 95 frames): forearm down at 22, dragged 30-60, lifted at 78. Its sleeve lies
 // 0.15-0.26 m over the desk on its underside, 2.3-2.8 m on top: a jump has to be at its height as it passes
 const SCYTHE = { down: 22 / 30, drag: 30 / 30, dragEnd: 60 / 30, lift: 78 / 30, len: 95 / 30, half: 1.1 }
@@ -358,7 +451,7 @@ const FEINT_HOLD = 0.6
 const FISTS = [Vector3.create(-9.0, 0.9, -7.7), Vector3.create(9.0, 1.2, -7.7)]
 const FIST_R = 4.0
 const SLAM_YAW = 18
-const AIM_LOCK = 0.45 // seconds before a blow lands that he stops turning (it can be dodged)
+const AIM_LOCK = 1.75 // seconds before a blow lands that he stops turning: time for a person to react and run out of the mark
 const SLAM_SKULL = Vector3.create(-0.9, 13.9, -5.4)
 // sweep clip (1.53 s): the swat comes down at 0.6-0.8
 const SWAT_AT = 0.62
@@ -395,7 +488,7 @@ const FLICK_AT = 0.5
 const FLICK_HAND = Vector3.create(-4.9, 13.3, -10.1)
 const EMBER_FLIGHT = 1.05
 /** the stubs fly longer early on: their landing rings show that much sooner */
-const FLIGHT_BY_PHASE: Record<Phase, number> = { 1: 1.45, 2: 1.2, 3: 1 }
+const FLIGHT_BY_PHASE: Record<Phase, number> = { 1: 1.75, 2: 1.45, 3: 1.2 }
 // eyes ('Standing 2H Magic Area Attack'): the fire burns from 1.0 s to the clip's end
 const EYES_AT = 1.0
 const EYES_LEN = 3.17
@@ -440,7 +533,6 @@ let boss: Entity | null = null
 let pivot: Entity
 let base = Vector3.create(DESK.x, DESK.y, DESK.z + 13)
 let skullT: Entity
-let notice: Entity
 let liftT: Entity
 let emberT: Entity
 let skullBox!: Entity
@@ -482,6 +574,8 @@ let safe = 0
 // ── the damage that stays on him: a crack on his skull for each blow, laid on the bone as his clip moves his head
 // (his head's frame from the eye and head sockets: across his eyes, up his head, out of his face) ──
 let cracks = 0
+let skullHitsSeen = 0
+let skullBeat = 0
 const crackQuads: Entity[] = []
 /** where each crack lies on the cranium: (up, across, out of the face) in his head's frame */
 // (the first ones on his brow and temples, toward the players and the arena's camera; the rest over his crown)
@@ -490,29 +584,24 @@ const CRACK_AT: [number, number, number][] = [
   [0.8, -0.55, 0.2], [0.55, 0.15, 0.85]
 ]
 function runCracks() {
-  if (!cracks && !crackQuads.length) return
-  // (his fire glows through them: orange lines on the bone read from across the desk)
-  // (fissures with his fire in them, larger with each blow: by the ninth his skull is broken)
-  while (crackQuads.length < cracks) crackQuads.push(quad(TEX('skullcrack'), Color3.create(1, 0.45, 0.15), 1.4, 1))
-  const e = eyesNow()
-  const mid = Vector3.lerp(e.P, e.N, 0.5)
-  const u = Vector3.normalize(Vector3.subtract(e.up, e.head))
-  const r = Vector3.normalize(Vector3.subtract(e.P, e.N))
-  let f = Vector3.subtract(mid, e.head)
-  f = Vector3.normalize(Vector3.subtract(f, Vector3.scale(u, Vector3.dot(f, u))))
-  // (the cranium's middle: behind the eyes and above them)
-  const c = Vector3.add(mid, Vector3.add(Vector3.scale(f, -1.0), Vector3.scale(u, 0.55)))
-  crackQuads.forEach((q, i) => {
-    if (i >= cracks) return hide(q)
-    const [a, b, k] = CRACK_AT[i]
-    const n = Vector3.normalize(Vector3.add(Vector3.scale(u, a), Vector3.add(Vector3.scale(r, b), Vector3.scale(f, k))))
-    const at = Vector3.add(c, Vector3.scale(n, 1.95))
-    const tr = Transform.getMutable(q)
-    tr.position = at
-    tr.rotation = Quaternion.fromLookAt(at, Vector3.add(at, n))
-    const s = 2.1 + 0.08 * i
-    tr.scale = Vector3.create(s, s, 1)
-  })
+  // (the damage on his skull is now the skull's own picture, swapped at the end of each phase's third stomp: the drawn
+  // crack net is gone. Here: the beat of that swap, a moment after the blow lands)
+  if (Fight.hits !== skullHitsSeen) {
+    const was = skullHitsSeen
+    skullHitsSeen = Fight.hits
+    if (Fight.hits > was && Fight.hits % PER_PHASE === 0) skullBeat = 0.35
+    if (Fight.hits === 0) setSkullDamage(0)
+  }
+  if (skullBeat > 0) {
+    skullBeat -= 1 / 30
+    if (skullBeat <= 0) {
+      const at = slump ? slump.crown : headNow()
+      flash(at, 12)
+      burst(at, 'chips', 2.4)
+      setSkullDamage(Math.floor(Fight.hits / PER_PHASE))
+      console.log(`[fight] his skull shows damage state ${Math.floor(Fight.hits / PER_PHASE)}`)
+    }
+  }
 }
 /** the second of mercy shown: the player's avatar itself blinks, hidden and shown 8 times a second. (An area that
  *  hides avatars, around the player; a hiding area applies as it is made and deleting it shows them again, so each
@@ -548,7 +637,7 @@ function arenaBounds(on: boolean, p: Vector3) {
 }
 /** after a hit: this long nothing hurts the player again (only that: nothing aims elsewhere, nothing moves them), and
  *  their avatar flickers the while */
-const MERCY = 1
+const MERCY = 2 // (seconds: one mistake costs one heart, never two)
 let curSpeed = 1
 let applied = -1
 let frozen = 0
@@ -574,7 +663,10 @@ let feinted = false
 let wavesLeft: number[] = []
 let stampAt = Vector3.create(DESK.x, DESK.y, DESK.z)
 let stampLocked = false
+let stampFar = 0
 let introLong = true
+let waitSince = 0
+let waitClicked = false
 let hurtThisRun = false
 let lastSeqHurt = -1
 const taught = new Set<string>()
@@ -591,7 +683,6 @@ const seen = { hit: new Map<string, number>(), quit: new Map<string, number>(), 
 let doneSeq = -1
 let dClock = FIGHT_SECS
 let dClockWrite = 0
-let dWait = 0
 let dOver = 0
 let dDying = 0
 
@@ -599,6 +690,13 @@ const me = () => Transform.getOrNull(engine.PlayerEntity)?.position
 const shout = (text: string, secs = 2.2) => {
   Fight.banner = text
   Fight.bannerLeft = secs
+  Fight.bannerWho = 'him'
+}
+/** a line of yours, in the opening (the lamp's light, under the shot) */
+const youSay = (text: string, secs: number) => {
+  Fight.banner = text
+  Fight.bannerLeft = secs
+  Fight.bannerWho = 'you'
 }
 const hint = (text: string, secs = 3) => {
   Fight.hint = text
@@ -626,18 +724,55 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
 let curClip = 'typing'
 let curLoop = true
+/** every change of clip is a crossfade: the clip he leaves keeps playing while its weight falls to nothing and the new
+ *  one's rises, over FADE seconds (never a hard cut) */
+const FADE = 0.32
+/** into or out of his smoke idle (the cigar at his chest, a big move from rest): a slow blend, the cigar handed
+ *  between his hand and the ashtray at its middle (the model's own cigar shrinks out of his hand or grows into it as
+ *  the weights cross; the ashtray's appears or goes then), never seen flying */
+const FADE_SMOKE = 0.9
+let fadeFrom = ''
+let fadeT = 1
+let fadeLen = FADE
+let cigarSwap: boolean | null = null
+/** the clip states of his Animator and of the fire models' (src/office.ts fireModels): written alike, in the same tick */
+function animStates() {
+  const out = boss ? [...Animator.getMutable(boss).states] : []
+  for (const e of fireModels) {
+    const a = Animator.getMutableOrNull(e)
+    if (a) out.push(...a.states)
+  }
+  return out
+}
 function play(clip: string, speed = 1, loop = false, from = 0) {
   if (!boss) return
+  const prev = curClip
   curClip = clip
   curLoop = loop
-  const a = Animator.getMutable(boss)
-  for (const s of a.states) {
-    s.playing = s.clip === clip
-    s.loop = s.clip === clip ? loop : false
-    s.speed = speed
-    s.shouldReset = s.clip === clip
-    s.weight = 1
+  const cross = prev !== clip && prev !== ''
+  for (const s of animStates()) {
+    if (s.clip === clip) {
+      s.playing = true
+      s.loop = loop
+      s.speed = speed
+      s.shouldReset = true
+      s.weight = cross ? 0 : 1
+    } else if (cross && s.clip === prev) {
+      // (the one he leaves: on as it is, fading out)
+      s.shouldReset = false
+      s.weight = 1
+    } else {
+      s.playing = false
+      s.loop = false
+      s.shouldReset = false
+      s.weight = 0
+    }
   }
+  fadeFrom = cross ? prev : ''
+  fadeT = cross ? 0 : 1
+  const smoky = cross && (prev === 'smokeIdle' || clip === 'smokeIdle')
+  fadeLen = smoky ? FADE_SMOKE : FADE
+  cigarSwap = smoky ? clip === 'smokeIdle' : null
   curSpeed = speed
   applied = speed
   ct = from
@@ -645,11 +780,38 @@ function play(clip: string, speed = 1, loop = false, from = 0) {
   // starting part-way through: run the clip ahead (it plays from its start; the scene cannot seek it)
   if (from > 0) frozen = 0
 }
+/** the crossfade's weights, every frame while one is under way */
+function runFade(dt: number) {
+  if (!boss || fadeT >= 1) return
+  fadeT = Math.min(1, fadeT + dt / fadeLen)
+  if (cigarSwap !== null && fadeT >= 0.5) {
+    cigarInHand(cigarSwap)
+    cigarSwap = null
+  }
+  const w = fadeT * fadeT * (3 - 2 * fadeT)
+  for (const s of animStates()) {
+    if (s.clip === curClip) s.weight = w
+    else if (s.clip === fadeFrom) {
+      s.weight = 1 - w
+      if (fadeT >= 1) s.playing = false
+    }
+  }
+}
+/** never a frozen last frame: a clip that does not loop and has run out while the fight still waits on him eases into
+ *  his living idle (logged: which clip, in which state; the animator's list of still poses) */
+function runStillGuard() {
+  if (!boss || curLoop || slump || frozen > 0 || stuck || holdFor > 0) return
+  const st = Fight.state
+  if (st === 'dying' || st === 'won' || st === 'wait') return
+  const len = SOCKETS[curClip]?.len ?? 0
+  if (len <= 0 || ct < len + 0.25) return
+  console.log(`[fight] still pose: ${curClip} ran out (${len.toFixed(1)} s) in state ${st}, move ${Fight.move || '-'}: eased into the idle`)
+  play('idle', 1, true)
+}
 function applySpeed(s: number) {
   if (!boss || s === applied) return
   applied = s
-  const a = Animator.getMutable(boss)
-  for (const st of a.states) {
+  for (const st of animStates()) {
     st.shouldReset = false
     if (st.playing) st.speed = s
   }
@@ -719,7 +881,8 @@ let idleFx: { mouth: Entity; leak: Entity; collar: Entity; coal: Entity } | null
 let idleLoop = -1
 function playWait() {
   play('smokeIdle', 1, true)
-  cigarInHand(true)
+  // (the cigar goes into his hand halfway through the blend: play)
+  if (cigarSwap === null) cigarInHand(true)
 }
 function smokePuffs(rate: number, life: number, size: number, speed: number, alpha: number): Parameters<typeof emitter>[1] {
   return {
@@ -839,7 +1002,7 @@ function framing(): { at: Vector3[]; must: Vector3[]; skull: Vector3; mode: Fram
       must.push(Vector3.create(DESK.x - 13, DESK.y, DESK.z + 1))
     }
   }
-  const mode: Framing = TEST_NECKCAM && slump ? 'neck' : TEST_TOPCAM ? 'top' : Fight.state === 'wait' ? 'title' : 'follow'
+  const mode: Framing = TEST_EYECAM ? TEST_EYECAM : TEST_NECKCAM && slump ? 'neck' : TEST_TOPCAM ? 'top' : Fight.state === 'wait' ? 'title' : 'follow'
   return { at, must, skull: sk, mode }
 }
 /** the player his aimed blows go for (the shared target if present, else this client's own) */
@@ -888,6 +1051,7 @@ function hurtPlayer(from: Vector3, power: number, what: string) {
   hurtThisRun = true
   lastSeqHurt = fight().seq
   console.log(`[fight] hurt by ${what} (${Fight.move}) at ${xyz(p)} hearts=${Fight.hearts}`)
+  botHits[what] = (botHits[what] ?? 0) + 1
   const r = myReport()
   if (r) {
     r.hearts = Fight.hearts
@@ -910,6 +1074,8 @@ function hurtShow(p: Vector3, from?: Vector3) {
   duckMusic()
   cameraKick(0.8)
   Physics.applyImpulseToPlayer(Vector3.create(0, 4.5, 0))
+  // the avatar flinches (the Explorer's own embedded 'getHit' emote: it plays once; moving cuts it short)
+  void triggerEmote({ predefinedEmote: 'getHit' })
   // the screen's edge catches fire from the side the blow came from (src/ui: the impact frame)
   const pose = followPose()
   const sp = screenOf(pose.at, pose.look, p, WIDE_FOV, scrAspect())
@@ -917,6 +1083,223 @@ function hurtShow(p: Vector3, from?: Vector3) {
   Fight.hurtSide = sf.x < sp.x - 0.04 ? 'left' : sf.x > sp.x + 0.04 ? 'right' : 'bottom'
   Fight.hurtFlare = 0.8
   hurtFx(p)
+}
+// ── the desk's things jump: when his fists land and when he is stomped, everything standing on his desk (the props
+// model: telephone, ashtray, nameplate, mug, pen, papers) hops a few tens of centimetres with a little spin and settles,
+// harder the nearer the blow; the lamp rocks on its foot and settles. (The props are one model: they hop together.) ──
+let hopT = -1
+let hopK = 0
+let hopSpin = 0
+let lampT = -1
+let lampK = 0
+function deskJolt(at: Vector3, k: number) {
+  const d = flatDist(at, DESK)
+  const near = clamp(1.25 - d / 24, 0.35, 1)
+  hopK = Math.max(hopT >= 0 ? hopK * (1 - hopT / 0.55) : 0, k * near)
+  hopT = 0
+  hopSpin = (rng() * 2 - 1) * 1.2
+  const dl = flatDist(at, Vector3.create(DESK.x - 13, DESK.y, DESK.z + 1))
+  lampK = Math.max(lampT >= 0 ? lampK * (1 - lampT / 1.4) : 0, k * clamp(1.3 - dl / 20, 0.3, 1))
+  lampT = 0
+}
+// ── HIS BODY: invisible boxes that follow his bones, so he is solid (src/bossBody.ts, from tools/boss-sockets.mjs) ──
+// Skull, torso, upper arms, forearms and hands. They are where his clip puts the bones now (the same clock as his eyes),
+// solid to stand on where a person would (his forearm on the desk, his head in the tantrum, his hands at rest) and in
+// the way everywhere else. A part that moves fast (a strike, a sweep, a pound coming down) lets go for a moment rather
+// than shove or swallow a player: the strike hurts by its own hit test; and a part that would come back around a
+// player waits until they are out of it.
+/** joints (BODY_JOINTS): 0 spine, 1 chest, 2 neck, 3-6 his right shoulder, elbow, wrist, knuckles, 7-10 his left */
+const BODY_PARTS: { name: string; a: number; b: number; w: number; d: number; ext: number }[] = [
+  { name: 'torso', a: 0, b: 2, w: 5.6, d: 3.4, ext: 0.4 },
+  { name: 'upperarmP', a: 3, b: 4, w: 1.5, d: 1.5, ext: 0.3 },
+  { name: 'forearmP', a: 4, b: 5, w: 1.4, d: 1.3, ext: 0.2 },
+  { name: 'handP', a: 5, b: 6, w: 2.0, d: 0.9, ext: 0.9 },
+  { name: 'upperarmN', a: 7, b: 8, w: 1.5, d: 1.5, ext: 0.3 },
+  { name: 'forearmN', a: 8, b: 9, w: 1.4, d: 1.3, ext: 0.2 },
+  { name: 'handN', a: 9, b: 10, w: 2.0, d: 0.9, ext: 0.9 }
+]
+/** his skull: a box round the middle of it (headNow), turned with his head */
+const SKULL_BOX = { w: 2.5, h: 2.6, d: 2.7 }
+/** faster than this (m/s) a part lets go: he is solid where he holds still (a hand at rest, the forearm on the desk,
+ *  the skull in the hold); a part on the move would carry a player standing on it up and away (a fist rising after a
+ *  pound lifted one 10 m and out over his shoulder) */
+const BODY_FAST = 1.2
+const TEST_SHOWBODY = false
+/** TEST: his body not solid at all (to tell its effect on the test player apart) */
+const TEST_NOBODY = false
+type BodyBox = { e: Entity; at: Vector3 | null; off: number; on: boolean; c: Vector3; r: Quaternion; s: Vector3 }
+let bodyBoxes: BodyBox[] = []
+function setupBody() {
+  bodyBoxes = [...BODY_PARTS, { name: 'skull' }].map(() => {
+    const e = engine.addEntity()
+    Transform.create(e, { position: Vector3.create(DESK.x, DESK.y - 60, DESK.z), scale: Vector3.Zero() })
+    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS)
+    if (TEST_SHOWBODY) {
+      MeshRenderer.setBox(e)
+      Material.setPbrMaterial(e, { albedoColor: Color4.create(1, 0.4, 0.2, 0.25), transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND })
+    }
+    return { e, at: null, off: 0, on: false, c: Vector3.Zero(), r: Quaternion.Identity(), s: Vector3.Zero() }
+  })
+}
+/** is `p` (a player's feet, and their head 1.8 m up) inside box `b`, with `m` metres to spare? */
+function inBox(b: BodyBox, p: Vector3, m: number): boolean {
+  const inv = Quaternion.create(-b.r.x, -b.r.y, -b.r.z, b.r.w)
+  for (const h of [0.2, 1.0, 1.8]) {
+    const q = Vector3.rotate(Vector3.subtract(Vector3.create(p.x, p.y + h, p.z), b.c), inv)
+    if (Math.abs(q.x) < b.s.x / 2 + m && Math.abs(q.y) < b.s.y / 2 + m && Math.abs(q.z) < b.s.z / 2 + m) return true
+  }
+  return false
+}
+function runBody(dt: number) {
+  if (!boss || !bodyBoxes.length || TEST_NOBODY) return
+  const j = bodyAt(curClip, ct, curLoop).map((a) => world(Vector3.create(a[0], a[1], a[2])))
+  const rot = pivotRot()
+  const ahead = Vector3.rotate(Vector3.create(0, 0, -1), rot)
+  const people = roster().map((m) => m.at)
+  // (his body is solid only while he is calm: at rest, smoking, in the tantrum's hold; through any attack, even its
+  // slow wind-up, it lets go: his body swinging slowly into a player threw one 6 m up, three times)
+  // (in the tantrum's hold only his skull is solid: the way up to it is the hold's own steps, his hand, forearm and
+  // sleeve; his arms' boxes there blocked the way and left a climber standing on his upper arm)
+  const calm = (curClip === 'idle' || curClip === 'smokeIdle' || curClip === 'typing' || Fight.state === 'wait') && !slump
+  const hold = slump !== null
+  const place = (b: BodyBox, c: Vector3, r: Quaternion, s: Vector3, limb = false) => {
+    // (how fast it moves: a strike lets go)
+    const v = b.at && dt > 0 ? Vector3.distance(c, b.at) / dt : 0
+    b.at = c
+    b.c = c
+    b.r = r
+    b.s = s
+    if (v > BODY_FAST) b.off = 0.5
+    // (moving into a player at all, it lets go too: a box pushed into a person throws them, one was thrown 6 m up)
+    else if (v > 0.3 && b.on && people.some((q) => inBox(b, q, 0.9))) b.off = 0.5
+    b.off = Math.max(0, b.off - dt)
+    // (it comes back only where no player stands in it)
+    let on = b.off <= 0 && !Fight.down && (!limb || calm)
+    if (on && !b.on && people.some((q) => inBox(b, q, 1.0))) on = false
+    // (a part that lets go shrinks to nothing where it is and stays there until it is solid again: moved away, it
+    // carried a player standing on it down with it, out under the desk; a collider set to no layer still collided)
+    b.on = on
+    const tr = Transform.getMutable(b.e)
+    if (on) {
+      tr.position = c
+      tr.rotation = r
+      tr.scale = s
+    } else tr.scale = Vector3.Zero()
+  }
+  BODY_PARTS.forEach((pt, i) => {
+    const a = j[pt.a]
+    const b = j[pt.b]
+    const dir = Vector3.subtract(b, a)
+    const len = Vector3.length(dir) || 0.01
+    const u = Vector3.scale(dir, 1 / len)
+    // (the box's length along the bone, its width across his body, its depth front to back)
+    const r = pt.name === 'torso' ? Quaternion.lookRotation(ahead, u) : Quaternion.lookRotation(u, Math.abs(u.y) > 0.9 ? ahead : Vector3.Up())
+    const c = Vector3.add(Vector3.lerp(a, b, 0.5), Vector3.scale(u, pt.ext / 2))
+    const s = pt.name === 'torso' ? Vector3.create(pt.w, len + pt.ext, pt.d) : Vector3.create(pt.w, pt.d, len + pt.ext)
+    place(bodyBoxes[i], c, r, s, true)
+  })
+  // the skull, turned with his head (its up from the head bone toward the point above it)
+  const e = eyesNow()
+  const up = Vector3.normalize(Vector3.subtract(e.up, e.head))
+  const face = Vector3.normalize(Vector3.subtract(Vector3.lerp(e.P, e.N, 0.5), e.head))
+  place(bodyBoxes[BODY_PARTS.length], headNow(), Quaternion.lookRotation(face, up), Vector3.create(SKULL_BOX.w, SKULL_BOX.h, SKULL_BOX.d), !hold)
+  bodyLog -= dt
+  if (TEST_SHOWBODY && bodyLog <= 0) {
+    bodyLog = 3
+    console.log(`[fight] body ${curClip}: ${bodyBoxes.map((b, i) => `${i === BODY_PARTS.length ? 'skull' : BODY_PARTS[i].name}${b.on ? '' : '(off)'} ${xyz(b.c)}`).join(' | ')}`)
+  }
+}
+let bodyLog = 0
+
+// ── THE SAFETY NET: nobody leaves the arena, nobody is stranded ──
+// THE PLAYABLE VOLUME, defined once: the desk inside the arena's fence (its front line, both sides, the back line in
+// front of him), from just under the desk's top to 10 m over it. Anyone outside it for NET_GRACE seconds, at any
+// height and in any state of the night but the ending (beyond the front line, beside or behind him, on his shoulders,
+// on the phone, on a wall, in the dark under the desk), is put back in front of him behind a short fade; so no wall
+// ever holds a player on its outer side for longer than that. And a stuck detector: standing still more than 2.6 m
+// over the desk for NET_STUCK seconds (on the lamp, on a wall's top, on his body) outside the tantrum's way up to his
+// skull puts a player back the same way.
+const NET_GRACE = 0.7
+const NET_STUCK = 3
+const PLAY = { x0: DESK.x - SIDE_X - 0.5, x1: DESK.x + SIDE_X + 0.5, z0: FRONT_Z - 0.5, z1: BACK_Z + 0.5, y0: DESK.y - 1.5, y1: DESK.y + 10 }
+const inPlay = (p: Vector3) => p.x > PLAY.x0 && p.x < PLAY.x1 && p.z > PLAY.z0 && p.z < PLAY.z1 && p.y > PLAY.y0 && p.y < PLAY.y1
+let netT = -1
+let netOut = 0
+let netStill = 0
+let netPrevY = 0
+let netWhy = ''
+function runNet(dt: number, p: Vector3) {
+  if (netT >= 0) {
+    netT += dt
+    Fight.fade = netT < 0.3 ? netT / 0.3 : netT < 0.55 ? 1 : Math.max(0, 1 - (netT - 0.55) / 0.35)
+    if (netT >= 0.3 && netT - dt < 0.3) {
+      void movePlayerTo({ newRelativePosition: Vector3.create(DESK.x, DESK.y + 0.6, FRONT_Z + 3), cameraTarget: Vector3.create(DESK.x, DESK.y + 8, DESK.z + 10) })
+    }
+    if (netT > 0.9) {
+      netT = -1
+      Fight.fade = 0
+      netOut = 0
+      netStill = 0
+    }
+    return
+  }
+  const st = Fight.state
+  // (not in the ending: the elevator is under the desk; not while a directed shot holds the player)
+  if (st === 'dying' || st === 'won' || Fight.cinematic) {
+    netOut = 0
+    netStill = 0
+    return
+  }
+  netOut = inPlay(p) ? 0 : netOut + dt
+  const still = Math.abs(p.y - netPrevY) < 0.01
+  netPrevY = p.y
+  // (the tantrum's way up to his skull, and only that: his hand, forearm, sleeve and skull, near it)
+  const onRoute = slump !== null && slump.open && flatDist(p, slump.crown) < 9
+  netStill = still && p.y > DESK.y + 2.6 && !onRoute ? netStill + dt : 0
+  netWhy = netOut > NET_GRACE ? 'outside the playable volume' : netStill > NET_STUCK ? 'standing where nothing leads back' : ''
+  if (netWhy) {
+    netT = 0
+    console.log(`[fight] safety net: ${xyz(p)} ${netWhy}; put back in front of him (state ${st})`)
+  }
+}
+
+/** (for the capture of the desk's things hopping: their hop and the lamp's rock this many times slower) */
+const TEST_HOP_SLOW = 1
+function runDeskJolt(dt0: number) {
+  const dt = dt0 / TEST_HOP_SLOW
+  const props = setParts['set-props']
+  const lamp = setParts['set-lamp']
+  if (props && hopT >= 0) {
+    hopT += dt
+    // up and down in 0.4 s, a small bounce after, then still
+    const u = hopT / 0.4
+    const h = u < 1 ? Math.sin(u * Math.PI) : hopT < 0.55 ? Math.sin(((hopT - 0.4) / 0.15) * Math.PI) * 0.18 : 0
+    const tr = Transform.getMutable(props)
+    tr.position = Vector3.add(DESK, Vector3.create(0, hopK * 0.38 * h, 0))
+    tr.rotation = Quaternion.multiply(Quaternion.fromEulerDegrees(0, 180, 0), Quaternion.fromEulerDegrees(hopK * h * 0.25, hopK * h * hopSpin, hopK * h * 0.2 * hopSpin))
+    if (hopT >= 0.55) {
+      hopT = -1
+      tr.position = Vector3.clone(DESK)
+      tr.rotation = Quaternion.fromEulerDegrees(0, 180, 0)
+    }
+  }
+  if (lamp && lampT >= 0) {
+    lampT += dt
+    // (the lamp rocks about its foot: the model turns about the desk's middle, so a tilt is paired with the shift that
+    // keeps the foot in place)
+    const a = lampK * 2.2 * Math.sin(lampT * 13) * Math.exp(-lampT * 3.2)
+    const foot = Vector3.create(DESK.x - 13, DESK.y, DESK.z + 1)
+    const q = Quaternion.fromEulerDegrees(a * 0.6, 0, a)
+    const off = Vector3.subtract(DESK, foot)
+    const tr = Transform.getMutable(lamp)
+    tr.position = Vector3.add(foot, Vector3.rotate(off, q))
+    tr.rotation = Quaternion.multiply(q, Quaternion.fromEulerDegrees(0, 180, 0))
+    if (lampT > 1.4) {
+      lampT = -1
+      tr.position = Vector3.clone(DESK)
+      tr.rotation = Quaternion.fromEulerDegrees(0, 180, 0)
+    }
+  }
 }
 /** a hit taken, on the player: dust and splinters kicked up off the desk round their feet, a ring of sparks */
 function hurtFx(p: Vector3) {
@@ -987,13 +1370,15 @@ function stubHitShow(at: Vector3) {
 /** out of hearts: down on the desk until a teammate comes (alone: the run is lost) */
 function knockedOut() {
   Fight.down = true
+  // (down: the embedded 'knockOut' emote)
+  void triggerEmote({ predefinedEmote: 'knockOut' })
   const r = myReport()
   if (r) r.down = true
   const others = roster().filter((m) => m.address !== myAddress() && m.report && !m.report.down && m.report.run === fight().run)
   const name = myReportR()?.name || ''
   if (others.length) {
     voice('named', name)
-    hint('FIRED! WAIT FOR HELP', 6)
+    hint('DOWN! WAIT FOR HELP', 6)
     pinPlayer(true)
   } else voice(name ? 'named' : 'fired', name)
 }
@@ -1082,6 +1467,7 @@ function slumpDown(seq: number) {
 }
 function slumpUp() {
   slump = null
+  setHoldBlaze(false)
   if (Fight.vulnerable === 'skull') Fight.vulnerable = ''
   // (shrunk where they stand, never moved away: a collider moved from under a player carries them with it)
   for (const e of [skullBox, ...stepBoxes]) Transform.getMutable(e).scale = Vector3.Zero()
@@ -1136,7 +1522,8 @@ function runSlump(p: Vector3) {
   Fight.pinned = roster().some((m) => m.report?.pin)
   if (!slump.open || stomped || Fight.down) return
   const c = slump.crown
-  if (Math.abs(p.x - c.x) < SKULL_HALF.x + 0.6 && Math.abs(p.z - c.z) < SKULL_HALF.z + 0.6 && p.y > c.y - 0.6 && p.y < c.y + 2.5) {
+  // (generous: whoever comes onto his skull from any side, the desk, his forearm, his hand or his shoulder, lands in it)
+  if (Math.abs(p.x - c.x) < SKULL_HALF.x + 1.1 && Math.abs(p.z - c.z) < SKULL_HALF.z + 1.1 && p.y > c.y - 0.8 && p.y < c.y + 2.5) {
     stomped = true
     slump.open = false
     report('stomp', slump.seq)
@@ -1161,9 +1548,10 @@ function runSlump(p: Vector3) {
     // he convulses; the desk shakes and what is on it jumps
     jolt(14, 0.8)
     for (const [x, z] of [[-13, 1], [19, 1.5], [-8.5, 6], [12.5, 6.8], [0, -4]]) burst(Vector3.create(DESK.x + x, DESK.y + 0.6, DESK.z + z), 'dust', 0.8)
+    deskJolt(c, 1)
     stompFx(c)
     cracks = Math.min(9, cracks + 1)
-    if (Fight.hits >= 8) Fight.crawl = 1.1
+    if (Fight.hits >= BLOWS - 1) Fight.crawl = 1.1
     Physics.applyImpulseToPlayer(Vector3.create(0, 10, -6))
     safe = 2.5
   }
@@ -1176,17 +1564,22 @@ function resetLocal() {
   fightT = 0
   cracks = 0
   for (const q of crackQuads) hide(q)
+  setSkullDamage(0)
+  skullHitsSeen = 0
   Fight.crawl = 0
   Fight.aimOn = false
+  // (his eye beams stop with the run: a beam left sweeping hurt players as the next one began)
+  spotLeft = 0
   clearMove()
   clearHazards()
   slumpUp()
   endCinematic()
   Fight.cinematic = false
   Fight.rage = 0
-  Fight.hp = 9
+  Fight.hp = BLOWS
   Fight.phase = 1
-  Fight.hearts = 3
+  Fight.maxHearts = mercy().hearts
+  Fight.hearts = Fight.maxHearts
   Fight.down = false
   Fight.clock = FIGHT_SECS
   Fight.hits = 0
@@ -1222,6 +1615,8 @@ function resetLocal() {
 }
 
 function clearMove() {
+  // (the test player's look-ahead at his arm ends with the move: left over, it saw an arm coming for ever)
+  scythePass = Infinity
   for (const e of [...rings, ...closers, lane, heat, scytheLane, ...scytheFan]) hide(e)
   for (const e of embersFx) embersAt(e, null)
   fireOn(splash, false)
@@ -1229,7 +1624,7 @@ function clearMove() {
     bossBreath(boss, false)
     bossSmoke(boss, false)
   }
-  cigarInHand(false)
+  if (curClip !== 'smokeIdle' && cigarSwap === null) cigarInHand(false)
   fireOn(laneFireE, false)
   emitterOn(scythe, false)
   if (spotLeft <= 0) {
@@ -1242,7 +1637,7 @@ function clearMove() {
   Fight.warn = 0
 }
 
-const chainOf = (phase: Phase, loop: number): Step[] => TEST_CHAIN ?? (phase === 1 && loop === 0 ? LESSON : CHAINS[phase])
+const chainOf = (phase: Phase, loop: number): Step[] => TEST_CHAIN ?? (phase === 1 && loop === 0 ? LESSON : phase === 2 && loop === 0 ? SHOWCASE2 : phase === 3 && loop === 0 ? SHOWCASE3 : CHAINS[phase])
 const stepOf = (phase: Phase, idx: number, loop = fight().loop): Step => {
   const chain = chainOf(phase, loop)
   return chain[idx % chain.length]
@@ -1277,8 +1672,8 @@ function begin() {
   Fight.phase = ph
   hazardsPhase(ph)
   Fight.hits = s.hits
-  Fight.hp = 9 - s.hits
-  Fight.phaseHits = s.hits - (ph - 1) * 3
+  Fight.hp = BLOWS - s.hits
+  Fight.phaseHits = s.hits - (ph - 1) * PER_PHASE
   step = ['reel', 'tantrum', 'rage', 'rise', 'clock', 'taunt', 'lean', 'intro', 'death'].includes(s.move) ? { m: s.move as Move } : stepOf(ph, s.idx)
   Fight.move = step.m
   const sp = SPEED[ph]
@@ -1306,7 +1701,7 @@ function begin() {
       felt('roar', 1, 1)
       shake(0.6)
       // he yells: in turn
-      if (s.hits % 3 !== 0) voice((['skull', 'insolent', 'regret'] as VoiceId[])[(s.hits - 1) % 3])
+      if (s.hits % PER_PHASE !== 0) voice((['skull', 'insolent', 'regret'] as VoiceId[])[Math.floor((s.hits - 1) / PER_PHASE) % 3])
       gutter = 1.3
       go('stagger')
       return
@@ -1317,7 +1712,7 @@ function begin() {
       yawTo = 0
       slideTo = 0
       clearEmbers()
-      voice('roar')
+      felt('roar', 1, 0.95)
       lesson('JUMP THE POUNDING!', () => pounds >= POUNDS[Fight.phase] || slump !== null, 'tantrum')
       play('tantrum', TANTRUM_SPEED)
       go('windup')
@@ -1326,17 +1721,22 @@ function begin() {
       // nobody stomped him: he gets up and mocks you
       yawTo = 0
       play('taunt', 1)
-      voice(rng() < 0.5 ? 'laugh' : 'backtowork')
+      voice(rng() < 0.4 ? 'firm' : rng() < 0.5 ? 'laugh' : 'backtowork')
       go('lean')
       return
     case 'rage':
       play('roar', 1.4)
-      voice(ph === 2 ? 'regret' : 'overtime')
+      if (ph === 2) voice('regret')
       felt('roar', 1, 0.95)
       shake(1)
       yawTo = 0
       arena(ph)
-      if (Fight.hearts < Fight.maxHearts && !Fight.down) Fight.hearts += 1
+      // a heart back with every new phase (after stomps 3 and 6): it flies into the row with its own sound
+      if (Fight.hearts < Fight.maxHearts && !Fight.down) {
+        Fight.hearts += 1
+        sfx('heart', undefined, 1)
+        felt('ding', 0.8)
+      }
       if (Fight.down) revived()
       const r = myReport()
       if (r) r.hearts = Fight.hearts
@@ -1365,7 +1765,7 @@ function begin() {
       return
     case 'roll': {
       const n = step.n ?? 1
-      let side = rng() < 0.5 ? 1 : -1
+      const side = rng() < 0.5 ? 1 : -1
       yawTo = 0
       slideTo = 0
       // the first roll after the lesson is his mug: he swats it off its place at the player, it rolls and stays there
@@ -1379,11 +1779,12 @@ function begin() {
         const rp = ramp()
         const racks = step.lesson ? n : n + rp.racks
         for (let w = 0; w < racks; w++) {
-          const speed = (step.lesson ? 5.5 : ROLL_SPEED[ph] * rp.roll) + (w > 0 ? rng() * 2 - 0.5 : 0)
+          const speed = (step.lesson ? 5.5 : ROLL_SPEED[ph] * rp.roll) - (w > 0 ? rng() * 1.2 : 0)
           // (by the end: from both sides at once, lane by lane)
           LANES.forEach((z, i) => spawnRoller('pen', z, rp.both && !step.lesson && i % 2 === 1 ? -side : side, speed, delay + (rng() - 0.5) * 0.12))
-          delay += (1.5 + rng() * 0.8 - (ph === 3 ? 0.3 : 0)) / rp.roll
-          side = racks === 3 && w === 0 && rng() < 0.4 ? side : -side
+          // (at least 1.8 s between racks wherever you stand: time to land from one jump and jump again)
+          delay += 1.8 + rng() * 0.6
+          // (all from one side: from both, the racks' spacing would shrink wherever you stand off the middle)
         }
         rollEnd = delay + 1.0 + (EDGE_X * 2 + 6) / (ROLL_SPEED[ph] * rp.roll)
         dir = side
@@ -1392,15 +1793,17 @@ function begin() {
         spotLeft = rollEnd
         spotAge = 0
         beamHeading = Math.PI
-        burnAt = Vector3.create(DESK.x, DESK.y + 0.08, DESK.z + 3)
+        // (it comes down 9 m to the side of the player he is after, never on them: time to see it and run)
+        const tp0 = targetPos()
+        burnAt = Vector3.create(clamp(tp0.x + (tp0.x > DESK.x ? -9 : 9), DESK.x - SIDE_X + 2, DESK.x + SIDE_X - 2), DESK.y + 0.08, DESK.z + 3)
         burnHurt = 0
         flareEyes(1.2)
       }
       if (s.idx === 0 && rng() < 0.6) voice('paperwork')
       if (ph === 3 && s.loop === 0 && s.idx === 0) ringPhone(14)
-      if (step.lesson) lesson('JUMP IT! (SPACE)', () => me()!.y > DESK.y + 0.8 || nextPass(me()!) === Infinity)
+      if (step.lesson) lesson(touch() ? 'JUMP IT!' : 'JUMP IT! (SPACE)', () => me()!.y > DESK.y + 0.8 || nextPass(me()!) === Infinity)
       else if (swatKind) teach('mug', 'DODGE THE MUG!', 3)
-      else teach('roll', 'JUMP WHAT ROLLS! (SPACE)', 3)
+      else teach('roll', touch() ? 'JUMP WHAT ROLLS!' : 'JUMP WHAT ROLLS! (SPACE)', 3)
       play(swatKind ? 'swatMug' : 'sweep', swatKind ? 1 : sp)
       go('windup')
       return
@@ -1439,14 +1842,16 @@ function begin() {
       scytheSide = 0
       scytheSd = null
       play(dir < 0 ? 'scytheL' : 'scytheR', sp * 0.9 * ramp().tell)
-      if (s.idx > 0 && stepOf(ph, s.idx - 1).m !== 'sweep') voice('cleanout')
       teach('sweep', 'JUMP HIS ARM!', 3)
       go('windup')
       return
     }
-    case 'eyes':
+    case 'eyes': {
       yawTo = 0
-      burnAt = Vector3.create(DESK.x, DESK.y + 0.08, DESK.z + 3)
+      // (the beams come down 9 m to the side of the player he is after, never on them: a clear tell, then a slow hunt
+      // a walking player stays ahead of)
+      const tp = targetPos()
+      burnAt = Vector3.create(clamp(tp.x + (tp.x > DESK.x ? -9 : 9), DESK.x - SIDE_X + 2, DESK.x + SIDE_X - 2), DESK.y + 0.08, DESK.z + 3)
       burnHurt = 0
       spotLeft = EYES_LEN + 0.9
       spotAge = 0
@@ -1456,6 +1861,7 @@ function begin() {
       play('eyes', sp)
       go('windup')
       return
+    }
     case 'breath':
       // (his head sweeps from the players' left to their right in the clip: the pivot turns the same way, wider)
       dir = -1
@@ -1463,7 +1869,6 @@ function begin() {
       yawTo = sweepFrom
       yawRate = 3
       laneHurt = 0
-      voice('company')
       // (one instruction: the move's own cue says to get behind cover)
       play('breath', BREATH_SPEED[ph])
       go('windup')
@@ -1509,11 +1914,11 @@ function runMove(dt: number, p: Vector3) {
   const tgt = targetPos()
   switch (step.m) {
     case 'reel':
-      if (mt > 1.7) done = true
+      if (mt > 1.3) done = true
       return
     case 'rage':
       if (mt > 1.2 && mt - dt <= 1.2) burst(world(IDLE_SKULL), 'embers', 1.4)
-      if (mt > 3.8) {
+      if (mt > 2.8) {
         done = true
         if (inCinematic()) endCinematic()
       }
@@ -1521,25 +1926,26 @@ function runMove(dt: number, p: Vector3) {
     case 'tantrum':
       return runTantrum(dt, p)
     case 'rise':
-      if (ct >= 2.9) done = true
+      if (ct >= 2.2) done = true
       return
     case 'clock':
       // surprise: he reaches past you for the clock and moves it on
       if (ct >= LEAN.laugh && ct - dt * applied < LEAN.laugh) {
         felt('laugh', 1)
         Fight.clockSteal = 2.2
-        Fight.stolen += 20
-        Fight.clock = Math.max(5, Fight.clock - 20)
-        if (amDriver()) dClock = Math.max(5, dClock - 20)
+        // (10 s: 20 left a fight of nine blows no time to be won in; six now)
+        Fight.stolen += 10
+        Fight.clock = Math.max(5, Fight.clock - 10)
+        if (amDriver()) dClock = Math.max(5, dClock - 10)
         voice('pay')
-        hint('HE STOLE 20 SECONDS!', 3)
+        hint('HE MOVED THE CLOCK!', 3)
         shake(0.5)
         sfx('tick', undefined, 1, 0.7)
       }
       if (ct >= LEAN.len) done = true
       return
     case 'taunt':
-      if (ct >= 2.9) done = true
+      if (ct >= 2.2) done = true
       return
     case 'lean':
       if (ct >= LEAN.hands && ct - dt * applied < LEAN.hands) {
@@ -1574,7 +1980,7 @@ function runMove(dt: number, p: Vector3) {
             room += 0.5
           }
           const dist = d + 3 <= room ? d + 3 : Math.max(3, d - 3)
-          swatProp('mug', Vector3.create(from.x, DESK.y, from.z), dx, dz, step.lesson ? 9 : 15, dist)
+          swatProp('mug', Vector3.create(from.x, DESK.y, from.z), dx, dz, step.lesson ? 9 : Fight.phase === 3 ? 13 : 11, dist)
           refreshProps()
           felt('pow', 1, 0.85)
           sfx('crash', undefined, 0.9)
@@ -1632,13 +2038,14 @@ function runTantrum(dt: number, p: Vector3) {
   if (pounds < TANTRUM.pounds.length && ct >= TANTRUM.pounds[pounds]) {
     const mid = world(POUND_MID)
     // (his slaps come every half second; the shockwaves leave on a steady beat a jump can follow: one per WAVE_BEAT)
-    if (pounds === 0) for (let k = 0; k < POUNDS[ph] + ramp().waves; k++) spawnWave(mid.x, Math.min(mid.z, BACK_Z - 0.5), WAVE_SPEED[ph] * ramp().wave, k * WAVE_BEAT)
+    if (pounds === 0) for (let k = 0; k < POUNDS[ph] + ramp().waves; k++) spawnWave(mid.x, Math.min(mid.z, BACK_Z - 0.5), WAVE_SPEED[ph] * ramp().wave, WAVE_BEAT_OUT + k * WAVE_BEAT)
     shockwave(mid.x, mid.z, 12)
     decal('crack', mid.x, mid.z, 6, 40)
     if (flatDist(p, mid) < POUND_R + 1 && p.y < DESK.y + 3) hurtPlayer(mid, 1, 'pound')
     felt('slam', 1, Math.min(1, 0.85 + pounds * 0.05))
     if (pounds === 0) felt('boom', 1, 1)
     duckMusic(0.25)
+    deskJolt(mid, 0.7)
     shake(0.7)
     pounds += 1
   }
@@ -1651,7 +2058,6 @@ function runTantrum(dt: number, p: Vector3) {
     felt('boom', 0.8, 1)
     sfx('crash', undefined, 1)
     shake(0.5)
-    voice('wheeze')
   }
   // his skull is down: the window. The clip's hold lasts 5 s; it runs faster for a shorter window, and stops near its
   // end for a longer one (or while a second player holds the pin)
@@ -1668,6 +2074,11 @@ function runTantrum(dt: number, p: Vector3) {
     if (Fight.pinned && pinLeft > 0) pinLeft -= dt
     else slumpLeft -= dt
     Fight.windowLeft = Math.max(0, slumpLeft)
+    // the full blaze of the fire models in his sockets, only while his skull lies still: from half a second into the
+    // hold until 0.3 s before it ends (src/office.ts; never in a move or a crossfade, where its cards strayed)
+    // (and gone once a player is up on his arm: the stomp is coming, and the blaze must be gone before it lands)
+    const up = p.y > DESK.y + 1.2 || roster().some((m) => m.at.y > DESK.y + 1.2)
+    setHoldBlaze(slump.open && Fight.state === 'rest' && Fight.windowMax - slumpLeft > 0.5 && slumpLeft > 0.3 && !up)
     // the clip waits near the hold's end while the window still runs
     stuck = slumpLeft > 0.15 && ct >= TANTRUM.holdEnd - 0.25
     // on the way up: his right forearm twitches (a little shockwave off it), embers fall off his fire round his head
@@ -1724,7 +2135,7 @@ function runSlam(dt: number, p: Vector3, sp: number) {
   if (!landed) {
     // aimed: he turns and leans toward the player he is after, then holds still the last moment so it can be dodged
     const left = (POUND.at - ct) / Math.max(0.1, sp)
-    if (left > AIM_LOCK && !feinted) {
+    if (left > AIM_LOCK * (1 + mercy().tell) && !feinted) {
       const r = poundReach(targetPos())
       yawTo = r.ya
       slideTo = r.sl
@@ -1736,6 +2147,9 @@ function runSlam(dt: number, p: Vector3, sp: number) {
       yawTo = r.ya
       slideTo = r.sl
       stampAt = Vector3.create(r.land.x, DESK.y, r.land.z)
+      // (beyond his reach where they stood as he locked it: his stamp will send a short shockwave out to them)
+      const tp0 = targetPos()
+      stampFar = Math.hypot(tp0.x - stampAt.x, tp0.z - stampAt.z) > POUND_R - 0.3 ? Math.hypot(tp0.x - stampAt.x, tp0.z - stampAt.z) : 0
       sfx('whoosh', stampAt, 0.8, 0.8)
     }
     // the feint: the fist stops short and hangs there
@@ -1750,7 +2164,7 @@ function runSlam(dt: number, p: Vector3, sp: number) {
     }
     Fight.warn = Math.min(1, ct / POUND.at)
     const g = Fight.warn
-    const R = stamp ? POUND_R : POUND_R + 0.6
+    const R = POUND_R
     lay(rings[0], stampAt.x, stampAt.z, R * 2 * (0.5 + 0.5 * g), R * 2 * (0.5 + 0.5 * g), 0, 0.07)
     lay(closers[0], stampAt.x, stampAt.z, R * 2 * (2.2 - 1.2 * g), R * 2 * (2.2 - 1.2 * g), 0, 0.09)
     if (mt < 0.1) embersAt(embersFx[0], stampAt.x, stampAt.z)
@@ -1774,21 +2188,21 @@ function runSlam(dt: number, p: Vector3, sp: number) {
       felt('slam', 1, stamp ? 1 : 0.9)
       felt('boom', stamp ? 0.8 : 1, 1)
       duckMusic()
+      deskJolt(stampAt, stamp ? 0.6 : 0.8)
       shake(0.8)
       hitStop(0.08)
       if (step.lesson) lesson('JUMP THE WAVE!', () => me()!.y > DESK.y + 0.8 || nextPass(me()!) === Infinity)
       if (stamp) {
         spawnBurn(stampAt.x, stampAt.z, STAMP_R * 0.85, BURN_LIFE[Fight.phase], 'stamp')
-        // the player he went for is beyond his reach (a corner of the arena): a short shockwave out of the fist runs
-        // to them and a little past
-        const tp = targetPos()
-        const far = Math.hypot(tp.x - stampAt.x, tp.z - stampAt.z)
-        if (far > R - 0.3) spawnWave(stampAt.x, Math.min(stampAt.z, BACK_Z - 0.5), WAVE_SPEED[Fight.phase], 0.05, far + 3)
+        // the player he went for was beyond his reach as he locked it (a corner of the arena): a short shockwave out of
+        // the fist runs to where they stood and a little past (one who stepped out of the mark is not chased by it)
+        if (stampFar > 0) spawnWave(stampAt.x, Math.min(stampAt.z, BACK_Z - 0.5), WAVE_SPEED[Fight.phase], WAVE_BEAT_OUT, stampFar + 3)
       }
       else {
         const n = (step.n ?? 1) + (step.lesson ? 0 : ramp().waves)
         const crew = Fight.crew
-        for (let i = 0; i < n; i++) spawnWave(stampAt.x, Math.min(stampAt.z, BACK_Z - 0.5), WAVE_SPEED[Fight.phase] * ramp().wave + (crew > 2 ? 1 : 0), i * WAVE_GAP[Fight.phase])
+        // (a beat after the fist lands, then the shockwave bursts out: time to have stepped away and to jump it)
+        for (let i = 0; i < n; i++) spawnWave(stampAt.x, Math.min(stampAt.z, BACK_Z - 0.5), WAVE_SPEED[Fight.phase] * ramp().wave + (crew > 2 ? 1 : 0), WAVE_BEAT_OUT + i * WAVE_GAP[Fight.phase])
         shout('SLAM!', 0.6)
       }
       go('strike')
@@ -1815,7 +2229,13 @@ function provoke(kind: 'bait' | 'clean' | 'ember') {
 }
 function addRage(k: number, why: string) {
   const s = fightW()
-  s.rage = clamp(s.rage + k, 0, 1)
+  // (full is full: once his gauge is full, hurting you does not calm him before his tantrum)
+  if (k < 0 && s.rage >= 0.999) return
+  s.rage = clamp(s.rage + (k > 0 ? k * mercy().rage : k), 0, 1)
+  // (the first lap teaches the ember last: nothing before its flick fills the gauge)
+  if (!TEST_CHAIN && s.phase === 1 && s.loop === 0 && s.move !== 'flick' && why !== 'ember' && why !== 'miss') s.rage = Math.min(s.rage, 0.9)
+  // (and phases 2 and 3 show their new moves before anything can bring on his tantrum)
+  if (!TEST_CHAIN && s.phase >= 2 && s.loop === 0 && s.idx < SHOW_N && why !== 'ember' && why !== 'miss') s.rage = Math.min(s.rage, 0.9)
   console.log(`[fight] rage ${k > 0 ? '+' : ''}${k.toFixed(2)} (${why}) -> ${s.rage.toFixed(2)}`)
 }
 
@@ -2035,7 +2455,10 @@ function runSpot(dt: number, p: Vector3, tgt: Vector3, burning: boolean) {
   spotLeft -= dt
   spotAge += dt
   // they hunt a little slower than a player runs, and turn at most BEAM_TURN degrees a second: a sharp turn shakes them
-  const speed = (Fight.phase === 3 ? 6.8 : 6) * ramp().beam
+  // (phase 3's no faster than 6.3 m/s: with his pens rolling at the same time a runner must still get away)
+  // (while his pens roll too, slower: you jump them and run from it at once)
+  // (his eyes' own move: a slow sweep a walking player gets out of; with his pens or as a hunter, faster)
+  const speed = (step.m === 'eyes' ? 3.6 : step.m === 'roll' ? 4.6 : Fight.phase === 3 ? 6.3 : 6) * ramp().beam
   const dx = tgt.x - burnAt.x
   const dz = tgt.z - burnAt.z
   const n = Math.hypot(dx, dz)
@@ -2069,7 +2492,7 @@ function runSpot(dt: number, p: Vector3, tgt: Vector3, burning: boolean) {
     }
     if ((flatDist(p, burnAt) < BEAM_R || grooveBurns(p.x, p.z)) && p.y < DESK.y + 2.5) {
       burnHurt += dt
-      if (burnHurt > 0.3) {
+      if (burnHurt > BURN_GRACE) {
         burnHurt = 0
         hurtPlayer(Vector3.create(burnAt.x, 0, burnAt.z + 0.5), 0.8, 'eyes')
       }
@@ -2304,28 +2727,40 @@ function runSmoke(dt: number, p: Vector3) {
 }
 
 // ───────────────────────── the beginning ─────────────────────────
+/** THE OPENING. The Boss runs the Firm like a family business: you came up to ask for a raise, he laughs, you quit,
+ *  and nobody walks out of the Firm. The only way out is the elevator behind him; it locks at midnight. The first
+ *  night of a visit tells it (about 14 s of real cuts; a click skips it after 2 s); later nights only "Back to work."
+ *  STORY: when each beat starts, in seconds after the click. */
+// (timed to the recordings: you-raise 4.5 s, the laugh cut by DENIED (2.15 s), you-quit 3.1, quit 2.7, nobody 2.4,
+// firm 4.1; the fist lands 1.05 s after the pound starts)
+const STORY = { laugh: 4.7, pound: 5.65, denied: 6.7, quit: 8.9, rage: 12.1, nobody: 14.9, firm: 17.4, stakes: 18.2, end: 21.8 }
+let introEyes = false
+let introSkip = false
 function beginIntro() {
-  hide(notice)
-  // (he holds the moment: the cigar goes back to the ashtray as the fight's intro takes over)
-  cigarInHand(false)
   Fight.runs += 1
   const s = fight()
-  introLong = s.run <= 1 || Fight.result === ''
-  if (Fight.result === 'fired' || s.run > 1) introLong = false
+  introLong = Fight.runs === 1
+  introEyes = false
+  introSkip = false
+  lobbyOn = false
   resetLocal()
   const r = myReport()
   if (r) r.run = s.run
-  play('roar', 1.6)
-  voice(introLong ? 'quit' : 'backtowork', '')
-  if (introLong) {
-    // his head snaps up from the typing: a close shot on his face as he says it
-    const k = world(IDLE_SKULL)
-    cinematic(Vector3.create(k.x + 2, DESK.y + 4, k.z - 16), k, 1.5, { to: Vector3.create(k.x + 1, DESK.y + 6, k.z - 11), lookTo: k, fov: 45, blend: 0.25, hold: true })
-    Fight.cinematic = true
-  }
-  felt('roar', 1, 0.95)
   hint('', 0)
-  shake(0.5)
+  if (!introLong) {
+    endCinematic()
+    play('roar', 1.6)
+    voice('backtowork', '')
+    felt('roar', 1, 0.95)
+    shake(0.5)
+    go('intro')
+    return
+  }
+  // you ask: close on his face, the cigar still in his hand, smoke rolling (he is still in his smoke idle)
+  const k = world(IDLE_SKULL)
+  cinematic(Vector3.create(k.x + 2.5, k.y - 3.2, k.z - 13), k, 4.6, { to: Vector3.create(k.x + 1.6, k.y - 2.4, k.z - 10.5), lookTo: k, fov: 42, blend: 0, hold: true })
+  Fight.cinematic = true
+  say('you-raise', '', true)
   go('intro')
 }
 function runIntro(dt: number) {
@@ -2338,31 +2773,96 @@ function runIntro(dt: number) {
     }
     return
   }
-  if (t >= 1.6 && t - dt < 1.6) {
+  const at = (x: number) => t >= x && t - dt < x
+  const k = world(IDLE_SKULL)
+  // (a click after the first two seconds skips to the fight; the stakes still show)
+  if (!introSkip && t > 2 && t < STORY.end && (inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped())) {
+    introSkip = true
+    console.log(`[fight] opening skipped at ${t.toFixed(1)} s${tapped() ? ' (a tap on the screen)' : ''}`)
+    if (Fight.stakes <= 0) Fight.stakes = Fight.stakesMax = 2.6
+    return introDone()
+  }
+  if (at(STORY.laugh)) {
+    // he laughs: a low angle from where you stand, tiny under him
+    play('taunt', 1)
+    say('laugh', '', true)
+    cinematic(Vector3.create(p.x + 2.4, DESK.y + 0.5, p.z - 2.6), Vector3.create(k.x, k.y - 1, k.z), 1.0, { to: Vector3.create(p.x + 2.1, DESK.y + 0.45, p.z - 2.2), lookTo: Vector3.create(k.x, k.y - 0.6, k.z), fov: 58, blend: 0, hold: true })
+  }
+  if (at(STORY.pound)) {
+    // ...and brings his fist down like a rubber stamp: the camera on his hand as it lands
+    play('poundP', 1.4)
+    const f = world(Vector3.create(5.1, 0, -9))
+    const fist = Vector3.create(f.x, DESK.y + 0.6, f.z)
+    cinematic(Vector3.create(fist.x - 3, DESK.y + 2.6, fist.z - 10), Vector3.create(fist.x, DESK.y + 2, fist.z), 2.6, { to: Vector3.create(fist.x - 2.6, DESK.y + 2.2, fist.z - 9), lookTo: Vector3.create(fist.x, DESK.y + 1, fist.z), fov: 56, blend: 0, hold: true })
+  }
+  if (at(STORY.denied)) {
+    say('denied', '', true)
+    felt('slam', 1, 0.9)
+    shake(0.7)
+    const f = world(Vector3.create(5.1, 0, -9))
+    burst(Vector3.create(f.x, DESK.y + 0.3, f.z), 'dust', 1.2)
+    deskJolt(Vector3.create(f.x, DESK.y, f.z), 1)
+  }
+  if (at(STORY.quit)) {
+    // you quit: the wide low shot, you small on the desk and him towering behind it
+    play('idle', 1, true)
+    say('you-quit', '', true)
+    cinematic(Vector3.create(p.x - 3.5, DESK.y + 1.4, p.z - 7.5), Vector3.create(p.x * 0.5 + k.x * 0.5, DESK.y + 4, p.z * 0.4 + k.z * 0.6), 3.1, { to: Vector3.create(p.x - 3, DESK.y + 1.2, p.z - 6.5), fov: 60, blend: 0, hold: true })
+  }
+  if (at(STORY.rage)) {
+    // "You... QUIT?!": close on his skull, the fire lighting in his sockets
+    play('roar', 1.2)
+    say('quit', '', true)
+    introEyes = true
+    // (lit now, so the flare a size up shows in this close shot)
+    setEyeFire(1)
+    flareEyes(1.5)
+    felt('roar', 1, 0.95)
+    shake(0.6)
+    cinematic(Vector3.create(k.x - 1.5, k.y - 1.6, k.z - 9.5), k, 2.7, { to: Vector3.create(k.x - 0.8, k.y - 1, k.z - 7), lookTo: k, fov: 40, blend: 0, hold: true })
+  }
+  if (at(STORY.nobody)) {
+    // "Nobody quits.": he leans down to you over the desk
     const a = aim(LEAN_SKULL, p).yaw
     const skullAt = world(LEAN_SKULL, a)
     yawTo = a
     yawRate = 4
-    play('lean', 0.9)
+    // (slow: he stays down over you through both lines)
+    play('lean', 0.62)
+    say('nobody', '', true)
     const side = p.x > DESK.x ? -1 : 1
-    const camFrom = Vector3.create(p.x + side * 8, DESK.y + 2, p.z - 11)
-    cinematic(camFrom, Vector3.create(skullAt.x, skullAt.y + 1, skullAt.z), 4.2, {
-      to: Vector3.create(p.x + side * 5, DESK.y + 3, p.z - 8), lookTo: Vector3.create(skullAt.x, skullAt.y - 1.5, skullAt.z), fov: 62, blend: 0.7
+    cinematic(Vector3.create(p.x + side * 8, DESK.y + 2, p.z - 11), Vector3.create(skullAt.x, skullAt.y + 1, skullAt.z), 6.8, {
+      to: Vector3.create(p.x + side * 5, DESK.y + 3, p.z - 8), lookTo: Vector3.create(skullAt.x, skullAt.y - 1.5, skullAt.z), fov: 62, blend: 0, hold: true
     })
-    Fight.cinematic = true
   }
-  if (t >= 1.6 + LEAN.laugh / 0.9 && t - dt < 1.6 + LEAN.laugh / 0.9) {
-    felt('laugh', 1)
-    voice('intro')
-  }
-  if (t >= 1.6 + LEAN.len / 0.9) {
-    endCinematic()
-    Fight.cinematic = false
-    yawTo = 0
-    play('idle', 1, true)
-    done = true
-    go('idle')
-  }
+  if (at(STORY.firm)) say('firm', '', true)
+  if (at(STORY.stakes)) Fight.stakes = Fight.stakesMax = STORY.end - STORY.stakes + 1.6
+  if (t >= STORY.end) introDone()
+}
+/** the opening is over (or skipped): back to the fight's camera, him to his idle */
+function introDone() {
+  endCinematic()
+  Fight.cinematic = false
+  Fight.banner = ''
+  Fight.bannerLeft = 0
+  introEyes = false
+  yawTo = 0
+  play('idle', 1, true)
+  done = true
+  go('idle')
+}
+/** THE LOBBY: on arrival (and before every night) the camera holds on him smoking his cigar and laughing at his
+ *  desk, the title over it, until somebody clicks. */
+let lobbyOn = false
+function lobbyShot(on: boolean) {
+  if (on === lobbyOn) return
+  lobbyOn = on
+  if (on) {
+    const k = world(IDLE_SKULL)
+    cinematic(Vector3.create(k.x - 10, DESK.y + 2.6, k.z - 24), Vector3.create(k.x - 7.5, k.y - 3.5, k.z), 20, {
+      to: Vector3.create(k.x - 8.5, DESK.y + 3.4, k.z - 21), lookTo: Vector3.create(k.x - 7, k.y - 3, k.z), fov: 50, blend: 0, hold: true, keep: true
+    })
+  } else endCinematic()
 }
 
 // ───────────────────────── the end ─────────────────────────
@@ -2375,8 +2875,10 @@ function clockText(): string {
   return s <= 0 ? '12:00:00 AM' : `11:${mm}:${ss < 10 ? '0' : ''}${ss} PM`
 }
 function die() {
+  // (the ninth: his skull's last damage state, with the blow)
+  setSkullDamage(3)
   Fight.hp = 0
-  Fight.hits = 9
+  Fight.hits = BLOWS
   clearMove()
   clearHazards()
   slumpUp()
@@ -2434,8 +2936,8 @@ function runEnding(dt: number) {
       to: Vector3.create(LIFT.x - 26, LIFT.y + 9, LIFT.z - 70), lookTo: Vector3.create(LIFT.x, LIFT.y + 12, LIFT.z), fov: 55, blend: 1.4
     })
     sfx('ding', Vector3.create(LIFT.x, LIFT.y + 20, LIFT.z - 4), 1)
-    shout('THE ELEVATOR IS HERE.', 2.4)
   }
+  if (t >= 6.5 && t - dt < 6.5) shout('THE ELEVATOR IS HERE.', 2.4)
   if (t > 5.8) elevatorLight(Math.min(1, (t - 5.8) / 2.2))
   if (t >= 8 && t - dt < 8) {
     void movePlayerTo({ newRelativePosition: Vector3.create(LIFT.x, LIFT.y + 0.5, LIFT.z - 24), cameraTarget: Vector3.create(LIFT.x, LIFT.y + 10, LIFT.z) })
@@ -2445,6 +2947,7 @@ function runEnding(dt: number) {
     Fight.cinematic = false
     place(liftT, Vector3.create(LIFT.x, LIFT.y + 6, LIFT.z - 1.5), 8)
     hint('WALK INTO THE LIGHT', 30)
+    say('you-out', '', true)
     go('won')
   }
 }
@@ -2481,7 +2984,7 @@ function newRun(mode: 'intro' | 'wait') {
   s.run += 1
   s.mode = mode
   s.phase = TEST_PHASE
-  s.hits = (TEST_PHASE - 1) * 3
+  s.hits = (TEST_PHASE - 1) * PER_PHASE
   s.usedSeq = s.seq
   s.loop = 0
   s.seed = Math.floor(Math.random() * 1e6)
@@ -2490,6 +2993,12 @@ function newRun(mode: 'intro' | 'wait') {
   s.lastHitKind = ''
   s.why = ''
   s.rage = TEST_RAGE || RAGE.start
+  // the quiet mercy: the gentlest owed among the players here who have lost since their last win
+  s.easy = Math.min(3, Math.max(0, ...roster().map((m) => m.report?.easy ?? 0)))
+  console.log(`[fight] mercy level ${s.easy}${TEST_MERCY !== null ? ` (the test forces ${TEST_MERCY})` : ''}`)
+  // (the run's own fighting time: the card's TIME counts this run only)
+  s.elapsed = 0
+  s.clock = FIGHT_SECS
   dClock = FIGHT_SECS
   // hurts from the run before do not count against this one
   for (const m of roster()) if (m.report) seen.hurt.set(m.address, m.report.hurtN)
@@ -2509,6 +3018,11 @@ function direct(dt: number) {
     for (const m of roster()) if (m.report) seen.hurt.set(m.address, m.report.hurtN)
   }
   const people = roster()
+  // (the test switch: a scene reload goes back to the lobby, whatever night was on)
+  if (TEST_LOBBY && !lobbyForced) {
+    lobbyForced = true
+    if (s.mode !== 'wait') return newRun('wait')
+  }
   // clicks on him: to quit (wait), or for another night (won)
   let clicked = false
   for (const m of people) {
@@ -2520,9 +3034,8 @@ function direct(dt: number) {
     }
   }
   if (s.mode === 'wait') {
-    if (people.some((m) => m.report?.onDesk)) dWait += dt
-    if (clicked || dWait > AUTO_START) {
-      dWait = 0
+    // (nothing starts until somebody clicks: the lobby waits)
+    if (clicked) {
       newRun('intro')
     }
     return
@@ -2535,7 +3048,7 @@ function direct(dt: number) {
   }
   if (s.mode === 'over') {
     dOver += dt
-    if (dOver > 3.4) {
+    if (dOver > (s.why === 'midnight' ? 6.6 : 3.4)) {
       dOver = 0
       newRun('intro')
     }
@@ -2588,6 +3101,7 @@ function direct(dt: number) {
       seen.hurt.set(m.address, m.report.hurtN)
       if (m.report.run === s.run) {
         if (!s.gloat) w().gloat = true
+        hurtInSeq = s.seq
         if (s.move !== 'tantrum') addRage(RAGE.hurt * (m.report.hurtN - h), 'hurt')
       }
     }
@@ -2606,14 +3120,18 @@ function direct(dt: number) {
         addRage(RAGE.ember, 'ember')
         continue
       }
+      if (m.report.hitKind === 'miss') {
+        addRage(RAGE.miss, 'miss')
+        continue
+      }
       if (m.report.hitKind !== 'stomp' || s.move !== 'tantrum') continue
-      const ceil = Math.min(9, s.phase * 3)
+      const ceil = Math.min(BLOWS, s.phase * PER_PHASE)
       ww.hits = Math.min(ceil, s.hits + TEST_HITS)
       ww.lastHitBy = m.address
       ww.lastHitKind = m.report.hitKind
       ww.rage = TEST_RAGE || RAGE.after
-      console.log(`[fight] driver: blow ${ww.hits}/9 by ${m.address.slice(0, 8)} (${m.report.hitKind})`)
-      if (ww.hits >= 9) {
+      console.log(`[fight] driver: blow ${ww.hits}/${BLOWS} by ${m.address.slice(0, 8)} (${m.report.hitKind})`)
+      if (ww.hits >= BLOWS) {
         ww.mode = 'dying'
         next('death', 0)
       } else next('reel', -1)
@@ -2622,21 +3140,27 @@ function direct(dt: number) {
   }
   // full of rage in the middle of a flick: the tantrum comes at once (what he flicked keeps going)
   if (s.rage >= 0.999 && s.move === 'flick' && mt > 1.5) return next('tantrum', s.idx)
+  // (and in the middle of his pens: as soon as none is still coming at anybody, the rest roll on away from you)
+  if (s.rage >= 0.999 && s.move === 'roll' && mt > 1.5 && !swatKind && !rollersComing(people.filter((m) => !m.report?.down).map((m) => m.at))) return next('tantrum', s.idx)
   if (doneSeq !== s.seq) return
   // the move is over: what comes next
   const ph = Math.max(1, Math.min(3, s.phase)) as Phase
+  // (every attack of his that hurts nobody gets to him a little: a lap with a hurt in it is no longer a lap for nothing)
+  if (ATTACKS.has(s.move) && hurtInSeq !== s.seq) addRage(RAGE.dodge, 'dodged')
   if (s.move === 'reel') {
-    if (s.hits >= 9) {
+    if (s.hits >= BLOWS) {
       const ww = w()
       ww.mode = 'dying'
       next('death', 0)
       return
     }
-    if (s.hits >= ph * 3) {
+    if (s.hits >= ph * PER_PHASE) {
       w().phase = ph + 1
       next('rage', 0)
       return
     }
+    // (phases 2 and 3 open with their showcase lap once: after a blow in them, the plain chain)
+    if (ph >= 2) w().loop = Math.max(1, s.loop)
     return next('chain', 0)
   }
   if (s.move === 'tantrum') {
@@ -2667,17 +3191,21 @@ function advance(idx: number) {
   if (!gloat) addRage(RAGE.clean, 'clean')
   if (TEST_CHAIN) return next('chain', 0)
   if (gloat) return next('taunt', 0)
-  if (s.loop % 2 === 1) return next('lean', 0)
+  // (his lean on the desk only every fourth round: the time is better spent fighting)
+  if (s.loop % 4 === 3) return next('lean', 0)
   next('chain', 0)
 }
 
 // ───────────────────────── the clock of the fight ─────────────────────────
 export function setupBossFight() {
+  setupTouch()
+  if (TEST_PHONE) forceMobile(true)
+  preloadSkullDamage()
   setupFightFx()
   setupFightCam()
   setupFightNet()
   setupArena()
-  setupVoice(shout)
+  setupVoice((text, secs, who) => (who === 'you' ? youSay(text, secs) : shout(text, secs)))
   pivot = engine.addEntity()
   Transform.create(pivot, { position: base })
   prewarmHazards()
@@ -2721,6 +3249,7 @@ export function setupBossFight() {
     return e
   }
   skullBox = solidBox()
+  setupBody()
   stepBoxes = [...SLUMP_FISTS, ...SLUMP_HANDS, ...SLUMP_ARMS].map(() => solidBox())
   slumpGlow = quad(TEX('pool'), Color3.create(1, 0.55, 0.3), 1.2, 0.7)
   routeFx = [0, 1, 2, 3].map(() => quad(TEX('closer'), Color3.create(1, 0.9, 0.6), 4, 1))
@@ -2755,10 +3284,8 @@ export function setupBossFight() {
   smokeStretch(wallL, 20)
   smokeStretch(wallR, 20)
   skullT = engine.addEntity()
-  notice = target('I QUIT!', () => {
-    const r = myReport()
-    if (r && fight().mode === 'wait') r.quitN += 1
-  }, 40)
+  // (no clickable label on him: the lobby starts with a click anywhere, and a label that does nothing in the fight
+  // was what players saw over him)
   liftT = target('WORK ANOTHER NIGHT', () => {
     if (Fight.state === 'won') anotherNight()
   }, 30)
@@ -2790,7 +3317,6 @@ export function setupBossFight() {
         tr.parent = pivot
         tr.position = Vector3.create(0, at.y - DESK.y, 0)
         playWait()
-        place(notice, world(Vector3.create(0, 9, -1)), 7)
         // (his breath's stream made now, so its pictures are loaded long before he first breathes)
         bossBreath(e, false)
       }
@@ -2824,6 +3350,7 @@ export function setupBossFight() {
     mercyFlicker()
     frozen = Math.max(0, frozen - dt)
     Fight.bannerLeft = Math.max(0, Fight.bannerLeft - dt)
+    Fight.stakes = Math.max(0, Fight.stakes - dt)
     Fight.hintLeft = Math.max(0, Fight.hintLeft - dt)
     if (lessonUntil && lessonUntil()) {
       lessonUntil = null
@@ -2840,7 +3367,14 @@ export function setupBossFight() {
     const eff = frozen > 0 || stuck || holdFor > 0 ? 0 : curSpeed * slow
     applySpeed(eff)
     ct += dt * eff
+    runFade(dt)
+    runStillGuard()
+    quietRisers(Fight.cinematic || Fight.state === 'wait')
+    quietEyes(Fight.cinematic || Fight.state === 'wait')
     runIdleSmoke()
+    runDeskJolt(dt)
+    runBody(dt)
+    runNet(dt, p)
     // (a frame ahead: what we send now is drawn a frame from now)
     runEyeFire(eyesNow(dt * 1.5), dt)
     runCigarTip(dt)
@@ -2876,6 +3410,8 @@ export function setupBossFight() {
 // movement steers it); another click throws it along the aim, with an arc and a travel time. It is a hit only if it
 // strikes his skull (a ball HEAD_R round his head as his clip moves it); a miss falls, burns out and he mocks you.
 let carrying = false
+/** the telephone's prompt (on a phone the E is the round button marked E) */
+const PHONE_PROMPT = () => (touch() ? 'TAP E: ANSWER IT' : 'E  ANSWER THE PHONE')
 let deadT = 0
 let fightT = 0
 let deadLog = 20
@@ -2902,7 +3438,7 @@ function grabStub() {
   Fight.aimY = 0.4
   sfx('fire', p, 0.6, 1.6)
   console.log(`[fight] grabbed the stub at ${xyz(p)}`)
-  lesson('AIM AT HIS HEAD!', () => !carrying, 'aim')
+  lesson(touch() ? 'TAP TO THROW!' : 'AIM AT HIS HEAD!', () => !carrying, 'aim')
 }
 /** the camera's ray through the reticle */
 // (the bug the owner hit: this ray was built from engine.CameraEntity's transform, which under the scene's virtual
@@ -2923,6 +3459,7 @@ function aimRay(click = false): { from: Vector3; dir: Vector3 } | null {
   return rayOf(Fight.aimX, Fight.aimY, cv && cv.height > 0 ? cv.width / cv.height : 16 / 9)
 }
 let lockSeen: boolean | null = null
+let lockAimFrom = -1
 function runAim() {
   const pi = PrimaryPointerInfo.getOrNull(engine.RootEntity)
   const cv = UiCanvasInformation.getOrNull(engine.RootEntity)
@@ -2936,9 +3473,21 @@ function runAim() {
   if (!locked && pi?.screenCoordinates) {
     Fight.aimX = clamp(pi.screenCoordinates.x / w, 0, 1)
     Fight.aimY = clamp(pi.screenCoordinates.y / h, 0, 1)
-  } else if (pi?.screenDelta) {
-    Fight.aimX = clamp(Fight.aimX + pi.screenDelta.x / w, 0.04, 0.96)
-    Fight.aimY = clamp(Fight.aimY + pi.screenDelta.y / h, 0.04, 0.96)
+  } else {
+    // a locked cursor: the reticle starts on his head (where it is on screen as the stub is grabbed) and the mouse's
+    // movement, when the client reports it, nudges it; a click throws at the reticle (aimRay: the arena camera's own
+    // pose and lens through it)
+    if (lockAimFrom !== grabbedAt) {
+      lockAimFrom = grabbedAt
+      const pose = followPose()
+      const sh = screenOf(pose.at, pose.look, headNow(), WIDE_FOV, scrAspect())
+      Fight.aimX = clamp(sh.x, 0.1, 0.9)
+      Fight.aimY = clamp(sh.y, 0.1, 0.9)
+    }
+    if (pi?.screenDelta) {
+      Fight.aimX = clamp(Fight.aimX + pi.screenDelta.x / w, 0.04, 0.96)
+      Fight.aimY = clamp(Fight.aimY + pi.screenDelta.y / h, 0.04, 0.96)
+    }
   }
   const r = aimRay()
   const hd = headNow()
@@ -2975,6 +3524,7 @@ function throwAt(p: Vector3, to: Vector3, atHead = false) {
     stubHitShow(at)
   }, (at) => {
     console.log(`[fight] the stub missed: it fell at ${xyz(at)}`)
+    report('miss', seq)
     voice('laugh')
     hint('MISSED!', 1.5)
   }, atHead ? T : 0)
@@ -2996,8 +3546,8 @@ const scrAspect = () => {
   const cv = UiCanvasInformation.getOrNull(engine.RootEntity)
   return cv && cv.height > 0 ? cv.width / cv.height : 16 / 9
 }
-function throwAlongAim(p: Vector3) {
-  const r = aimRay(true)
+function throwAlongAim(p: Vector3, useClick = true) {
+  const r = aimRay(useClick)
   if (!r) return
   const hd = headNow()
   const k = Math.max(6, Vector3.dot(Vector3.subtract(hd, r.from), r.dir))
@@ -3020,9 +3570,10 @@ function follow(dt: number, p: Vector3) {
     if (s.mode === 'wait') {
       resetLocal()
       playWait()
-      place(notice, world(Vector3.create(0, 9, -1)), 7)
       Fight.move = ''
       go('wait')
+      waitSince = now
+      waitClicked = false
     } else {
       resetLocal()
       const r = myReport()
@@ -3030,18 +3581,38 @@ function follow(dt: number, p: Vector3) {
     }
   }
   if (s.mode === 'wait') {
-    setEyeFire(0)
+    // (no fire in the lobby: it lights when you provoke him, at "YOU... QUIT?!")
+    setEyeFire(-1)
     if (Fight.state !== 'wait') {
       resetLocal()
       playWait()
-      place(notice, world(Vector3.create(0, 9, -1)), 7)
-      go('wait')
+          go('wait')
+      waitSince = now
+      waitClicked = false
     }
-    if (onDesk(p) && Fight.hintLeft <= 0) hint('CLICK HIM: I QUIT!', 4)
+    lobbyShot(true)
+    // (one click anywhere starts the night: the title says so; on a phone, a tap anywhere on the screen)
+    const click = inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN) || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || tapped()
+    if (!waitClicked && (click || (TEST_BOT && now - waitSince > 3))) {
+      waitClicked = true
+      const r = myReport()
+      if (r) r.quitN += 1
+      console.log(`[fight] lobby: clicked, the night starts${tapped() ? ' (a tap on the screen)' : ''}`)
+    }
     seqSeen = s.seq
     return
   }
+  if (lobbyOn && s.mode !== 'intro') lobbyShot(false)
   if (s.mode === 'over') {
+    if (TEST_BOT) botEnd(s)
+    // (a run you were in, lost: the mercy owed to you grows, once per run)
+    if (lossRun !== s.run && myReport()?.run === s.run) {
+      lossRun = s.run
+      losses = Math.min(3, losses + 1)
+      const r = myReport()
+      if (r) r.easy = losses
+      console.log(`[fight] mercy: lost ${losses} since the last win`)
+    }
     if (Fight.result !== 'fired') {
       clearMove()
       clearHazards()
@@ -3055,9 +3626,11 @@ function follow(dt: number, p: Vector3) {
       hint('', 0)
       sfx('fired', undefined, 0.9)
       play('taunt', 1)
-      if (s.why === 'midnight') voice('midnight')
-      else if (!Fight.down) voice('fired')
-      shout(s.why === 'midnight' ? "MIDNIGHT. YOU'RE FIRED!" : "YOU'RE FIRED!", 3.2)
+      // (midnight: the elevator locks and you belong to the Firm; out of hearts: he gets rid of you, the mob's way)
+      // (forced: the night's last line is never skipped for a taunt still playing)
+      if (s.why === 'midnight') say('midnight', '', true)
+      else if (!Fight.down) say('fired', '', true)
+      shout(s.why === 'midnight' ? 'THE ELEVATOR IS LOCKED.' : "YOU'RE FIRED.", 3.2)
       Fight.clock = s.why === 'midnight' ? 0 : Fight.clock
       pinPlayer(false)
       go('fired')
@@ -3066,6 +3639,14 @@ function follow(dt: number, p: Vector3) {
     return
   }
   if (s.mode === 'won') {
+    if (TEST_BOT) botEnd(s)
+    if (lossRun !== s.run) {
+      lossRun = s.run
+      losses = 0
+      const r = myReport()
+      if (r) r.easy = 0
+      console.log('[fight] mercy: won, reset')
+    }
     if (Fight.state === 'dying') runEnding(dt)
     else if (Fight.state === 'won' && Math.abs(p.x - LIFT.x) < 9 && p.z > LIFT.z - 3 && p.y < DESK.y - 10) anotherNight()
     return
@@ -3080,8 +3661,10 @@ function follow(dt: number, p: Vector3) {
   {
     let lv = 0
     if (Fight.state === 'dying' || Fight.state === 'won') lv = Fight.state === 'dying' && t < 1.2 ? 1 : -1
+    else if (Fight.state === 'intro') lv = introEyes ? 1 : -1
     else if (s.mode === 'fight') {
-      lv = Math.min(3, Fight.phase - 1 + (s.rage >= 0.66 ? 2 : s.rage >= 0.33 ? 1 : 0))
+      lv = Fight.phase === 3 ? 3 : Math.min(3, Fight.phase - 1 + (s.rage >= 0.66 ? 2 : s.rage >= 0.33 ? 1 : 0))
+      // (phase 3: his whole sockets ablaze, all the time)
       if (Fight.move === 'tantrum' || Fight.move === 'rage') lv = 3
       if (gutter > 0) {
         gutter -= dt
@@ -3092,11 +3675,16 @@ function follow(dt: number, p: Vector3) {
       // it steps up: a gout of fire out of his sockets and a shower of embers (src/eyeFx.ts flares the flames)
       const e = eyesNow()
       const mid = Vector3.lerp(e.P, e.N, 0.5)
-      burst(mid, 'fire', 0.5 + lv * 0.25)
-      burst(mid, 'embers', 0.4 + lv * 0.2)
+      // (embers only: the gout of fire was a puff that floated off outside his skull)
+      if (!Fight.cinematic) burst(mid, 'embers', 0.3 + lv * 0.15)
       sfx('fire', mid, 0.5, 1.2)
     }
-    setEyeFire(lv)
+    if (TEST_EYELEVEL === 9) {
+      // (the test's cycle: 0, 1, 2, 3, six seconds each)
+      const c = Math.floor(now / 6) % 4
+      if (c !== eyeFireLevel()) console.log(`[fight] eye level ${c}`)
+      setEyeFire(c)
+    } else setEyeFire(TEST_EYELEVEL ?? lv)
   }
   // the fight's jump: higher than the default, for his scale (only while the fight is on)
   const jump = s.mode === 'fight' || s.mode === 'intro' ? (slump ? 'climb' : 'fight') : ''
@@ -3180,21 +3768,42 @@ function follow(dt: number, p: Vector3) {
   if (Math.abs(p.y - airPrev) >= 0.001) airStill = 0
   airPrev = p.y
   // (TEST_AUTOJUMP: the scene jumps for the player at the moment the next thing to jump reaches them)
-  if (TEST_AUTOJUMP !== 'off' && !Fight.down) {
+  if ((TEST_AUTOJUMP !== 'off' || TEST_BOT) && !Fight.down) {
     autoCool = Math.max(0, autoCool - dt)
     // (a pound's fist hurts feet lower than 2.5 m: at its impact a jump's peak clears it)
     const sp = SPEED[Fight.phase]
     const poundPass = (step.m === 'slam' || step.m === 'stamp') && !landed && ct > 0.2 && flatDist(p, stampAt) < POUND_R + 1 ? Math.max(0, (POUND.at - ct) / sp) : Infinity
-    const pass = Math.min(nextPass(p), scythePass, poundPass)
-    const lead = JUMP_APEX_T + (TEST_AUTOJUMP === 'early' ? TEST_JITTER : TEST_AUTOJUMP === 'late' ? -TEST_JITTER : 0)
-    if (autoCool <= 0 && p.y < DESK.y + 0.2 && pass < 99 && pass <= lead + 0.02 && (TEST_AUTOJUMP === 'ideal' || pass > lead - 0.08)) {
+    // (the bot jumps only what a jump clears: rollers, shockwaves, his arm)
+    const pass = TEST_BOT ? Math.min(jumpPass(p), scythePass) : Math.min(nextPass(p), scythePass, poundPass)
+    // (the bot: it has seen the thing coming for its reaction time, and its timing is off by up to its jitter)
+    if (pass < 99 && botSeen < 0) botSeen = now
+    if (pass >= 99) botSeen = -1
+    const seenLong = !TEST_BOT || (botSeen >= 0 && now - botSeen >= TEST_BOT.react)
+    const lead = JUMP_APEX_T + (TEST_BOT ? botErr : TEST_AUTOJUMP === 'early' ? TEST_JITTER : TEST_AUTOJUMP === 'late' ? -TEST_JITTER : 0)
+    // (the bot's feet must have settled on the desk first: a jump asked in the very frame it lands is swallowed by
+    // the landing, which a person's jump key is not)
+    if (TEST_BOT) botGround = p.y < DESK.y + 0.15 && Math.abs(p.y - botPrevY) < 0.01 ? botGround + dt : 0
+    botPrevY = p.y
+    if (seenLong && autoCool <= 0 && p.y < DESK.y + 0.2 && (!TEST_BOT || (botGround >= 0.08 && !botStepBusy)) && pass < 99 && pass <= lead + 0.02 && (TEST_AUTOJUMP === 'ideal' || TEST_BOT || pass > lead - 0.08)) {
+      if (TEST_BOT) botErr = (rng() * 2 - 1) * TEST_BOT.jitter
       autoCool = 0.9
-      Physics.applyImpulseToPlayer(Vector3.create(0, JUMP_V, 0))
+      // (the bot's own jump: the fight jump's arc laid out frame by frame, see botArc)
+      // (running from his beam it jumps on the run, as a person does: the jump carries it on the way it was going)
+      if (TEST_BOT) botJump(p, botFlee && now - botFlee.at < 0.4 ? Vector3.create(clamp(p.x + botFlee.x * BOT_SPEED * BOT_ARC.air, DESK.x - SIDE_X + 1, DESK.x + SIDE_X - 1), p.y, clamp(p.z + botFlee.z * BOT_SPEED * BOT_ARC.air, FRONT_Z + 1, BACK_Z - 1)) : undefined)
+      else Physics.applyImpulseToPlayer(Vector3.create(0, JUMP_V, 0))
       autoAsked = now
-      console.log(`[fight] autojump ${TEST_AUTOJUMP}: ${pass.toFixed(2)} s before it passes`)
+      console.log(`[fight] autojump ${TEST_AUTOJUMP}: ${pass.toFixed(2)} s before it passes${TEST_BOT ? `, last step sent ${(now - botWalked).toFixed(2)} s ago, done ${(now - botStepDone).toFixed(2)} s ago${botStepBusy ? ' (one still pending)' : ''}, steps take ${botStepLag.toFixed(2)} s` : ''}`)
     }
   }
-  if (TEST_AUTOPLAY && !Fight.down && s.mode === 'fight') autoplay(dt, p)
+  if (TEST_BOT) runBotArc(p)
+  // (the bot's jumps traced: feet over the desk every frame for a second after it asks)
+  if (TEST_BOT && autoAsked >= 0 && now - autoAsked < 1.0) jumpTrace.push(`${(now - autoAsked).toFixed(2)}:${(p.y - DESK.y).toFixed(2)}`)
+  else if (TEST_BOT && jumpTrace.length) {
+    console.log(`[bot] jump trace ${jumpTrace.join(' ')}`)
+    jumpTrace = []
+  }
+  if (TEST_AUTOPLAY && !TEST_BOT && !Fight.down && s.mode === 'fight') autoplay(dt, p)
+  if (TEST_BOT) runBot(dt, p, s)
   // what lives on after a move: hazards, the eye spot, the cold ember, the slumped skull
   const hp = Fight.down || !fighting() ? null : p
   // (what he drives holds in a hit-stop and crawls after the last blow)
@@ -3203,7 +3812,7 @@ function follow(dt: number, p: Vector3) {
   if (spotLeft > 0 && step.m !== 'roll' && step.m !== 'eyes') runSpot(dt, p, targetPos(), true)
   else if (spotLeft <= 0 && hp && grooveBurns(p.x, p.z) && p.y < DESK.y + 2.5) {
     burnHurt += dt
-    if (burnHurt > 0.3) {
+    if (burnHurt > BURN_GRACE) {
       burnHurt = 0
       hurtPlayer(Vector3.create(p.x, 0, p.z - 1), 0.8, 'eyes')
     }
@@ -3211,7 +3820,9 @@ function follow(dt: number, p: Vector3) {
   runSlump(p)
   runRoute(dt)
   // the cold stub: a click by it picks it up; carried, the reticle follows the mouse and a click throws it
+  // (on a phone: walking onto it picks it up, and a tap, the pointer button or E throws it at his head)
   const click = inputSystem.isTriggered(InputAction.IA_POINTER, PointerEventType.PET_DOWN)
+  const tap = touch() && (click || tapped() || inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN))
   if (carrying && (Fight.down || !fighting())) {
     carrying = false
     carryStub(null)
@@ -3223,12 +3834,19 @@ function follow(dt: number, p: Vector3) {
   const c = coldEmber()
   if (carrying) {
     carryStub(Vector3.create(p.x, p.y + 2.6, p.z), now * 160)
+    if (Fight.vulnerable === 'ember') Fight.vulnerable = ''
+    if (touch()) {
+      // the phone: no reticle (nothing to steer it with); a tap throws it at his head, as a click on his skull does
+      Fight.aimOn = false
+      Fight.prompt = 'TAP TO THROW'
+      if (tap && now - grabbedAt > 0.2) throwAtPoint(p, headNow(), 'his head (a tap on the phone)', true)
+    } else {
     Fight.aimOn = true
     runAim()
-    if (Fight.vulnerable === 'ember') Fight.vulnerable = ''
     Fight.prompt = 'CLICK TO THROW'
+    }
     // the catchers in place (a click on them throws, see setup); a click on anything else throws along the cursor's ray
-    if (headCatch && backCatch) {
+    if (!touch() && carrying && headCatch && backCatch) {
       const hd = headNow()
       const htr = Transform.getMutable(headCatch)
       htr.position = hd
@@ -3237,14 +3855,16 @@ function follow(dt: number, p: Vector3) {
       btr.position = Vector3.create(DESK.x, DESK.y + 14, hd.z + 6)
       btr.scale = Vector3.create(140, 60, 0.5)
     }
-    if (click && now - grabbedAt > 0.2) {
+    if (!touch() && carrying && click && now - grabbedAt > 0.2) {
       // what the click landed on: his head, the wall behind him, or (neither) the cursor's own ray
-      const onHead = headCatch ? inputSystem.getInputCommand(InputAction.IA_POINTER, PointerEventType.PET_DOWN, headCatch) : null
+      // (a locked cursor: the click's own ray goes through the screen's centre, not the reticle: throw along the reticle)
+      const lockedNow = PointerLock.getOrNull(engine.CameraEntity)?.isPointerLocked ?? false
+      const onHead = !lockedNow && headCatch ? inputSystem.getInputCommand(InputAction.IA_POINTER, PointerEventType.PET_DOWN, headCatch) : null
       const onWall = backCatch ? inputSystem.getInputCommand(InputAction.IA_POINTER, PointerEventType.PET_DOWN, backCatch) : null
-      const wp = onWall?.hit?.position
+      const wp = lockedNow ? undefined : onWall?.hit?.position
       if (onHead) throwAtPoint(p, headNow(), 'his head', true)
       else if (wp) throwAtPoint(p, Vector3.create(wp.x, wp.y, wp.z), 'the wall behind him')
-      else throwAlongAim(p)
+      else throwAlongAim(p, !lockedNow)
     }
   } else if (c) {
     Fight.aimOn = false
@@ -3253,23 +3873,31 @@ function follow(dt: number, p: Vector3) {
       Fight.windowMax = c.left
     }
     if (Fight.vulnerable === 'ember') Fight.windowLeft = c.left
-    place(emberT, Vector3.create(c.x, DESK.y + 1.1, c.z), 1.6)
     const near = Math.hypot(p.x - c.x, p.z - c.z) < 3.2 && !Fight.down
+    if (touch()) {
+      // the phone: walk onto it and it is yours (no label to tap, no prompt)
+      hide(emberT)
+      if (Fight.prompt === 'CLICK TO GRAB') Fight.prompt = ''
+      if (!near && !lessonUntil) lesson('WALK TO THE BLUE FLAME!', () => !coldEmber() || Math.hypot(me()!.x - c.x, me()!.z - c.z) < 3.2, 'ember')
+      if (Math.hypot(p.x - c.x, p.z - c.z) < 2.6 && !Fight.down) grabStub()
+    } else {
+    place(emberT, Vector3.create(c.x, DESK.y + 1.1, c.z), 1.6)
     Fight.prompt = near ? 'CLICK TO GRAB' : ''
     if (!near && !lessonUntil) lesson('GRAB THE BLUE FLAME!', () => !coldEmber() || Math.hypot(me()!.x - c.x, me()!.z - c.z) < 3.2, 'ember')
     if (near && click) grabStub()
+    }
   } else {
     Fight.aimOn = false
     if (Fight.vulnerable === 'ember') Fight.vulnerable = ''
     hide(emberT)
-    if (Fight.prompt === 'CLICK TO GRAB' || Fight.prompt === 'CLICK TO THROW') Fight.prompt = ''
+    if (Fight.prompt === 'CLICK TO GRAB' || Fight.prompt === 'CLICK TO THROW' || Fight.prompt === 'TAP TO THROW') Fight.prompt = ''
   }
   // the telephone (phase 3)
   if (phoneRinging() && !Fight.down) {
     const near = Math.hypot(p.x - PHONE.x, p.z - PHONE.z) < 4.5
-    if (near) Fight.prompt = 'E  ANSWER THE PHONE'
+    if (near) Fight.prompt = PHONE_PROMPT()
     else teach('phone', 'ANSWER THE PHONE!', 3)
-    if (near && inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) && answerPhone()) {
+    if (near && (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN) || botPhone) && answerPhone()) {
       if (Fight.hearts < Fight.maxHearts) Fight.hearts += 1
       const rr = myReport()
       if (rr) rr.hearts = Fight.hearts
@@ -3277,7 +3905,8 @@ function follow(dt: number, p: Vector3) {
       voice('denied')
       Fight.prompt = ''
     }
-  } else if (Fight.prompt === 'E  ANSWER THE PHONE') Fight.prompt = ''
+    botPhone = false
+  } else if (Fight.prompt === PHONE_PROMPT()) Fight.prompt = ''
   // teammates: who is down, and picking them up
   const people = roster().filter((m) => m.report && m.report.run === s.run)
   Fight.crew = Math.max(1, people.filter((m) => !m.report!.down).length)
@@ -3310,6 +3939,8 @@ function follow(dt: number, p: Vector3) {
 let lastRevive = -10
 let lastHurtAt = -10
 let autoCool = 0
+let botSeen = -1
+let botErr = 0
 let dashCool = 0
 let autoMoved = -1
 /** TEST_AUTOPLAY: how long the cold ember has lain there (the test player runs to it as a person would, then E) */
@@ -3381,6 +4012,342 @@ function autoplay(dt: number, p: Vector3) {
     void movePlayerTo({ newRelativePosition: Vector3.create(DESK.x + gapX, DESK.y + 0.5, p.z) })
   }
 }
+// ── TEST_BOT: the scene's own player ──
+let botHits: Record<string, number> = {}
+let botPhone = false
+let botRun = 0
+let botStep = 0
+let botGoalLog = 0
+let botFlee: { x: number; z: number; at: number } | null = null
+let botPlanLog = 0
+let botThreat: { key: string; at: number } | null = null
+let botClimb: 'start' | 'jump1' | 'sleeve' | 'hop' | 'done' = 'start'
+let botAtTop = false
+let botAtStart = false
+let botWait = 0
+let botWonAt = -1
+let botCarryAt = -1
+let botRunStart = -1
+const BOT_SPEED = 8 // (a person's run over a short leg, measured: about 8 m/s; sustained it reaches 10-12.5)
+/** the bot's run toward `goal` at a person's running speed (BOT_SPEED): it carries its own position along at
+ *  that speed and puts the avatar there every frame (the avatar's reported position lags a little; this does not), only
+ *  on the ground and never in the moment of a jump; on his sleeve (`onY`) at the slope's height */
+let botPos: Vector3 | null = null
+let botWalked = -1
+/** (each step waits for the one before to be done: steps sent every frame queue up in the Explorer and land late, one
+ *  of them putting the avatar back on the desk in the middle of a jump) */
+let botStepBusy = false
+let botStepSent = -1
+let botStepDone = -1
+let botStepLag = 0
+function botWalk(p: Vector3, goal: Vector3, dt: number, onY?: number): string {
+  if (now - autoAsked < 0.95) return 'in a jump'
+  if (botStepBusy) {
+    // (one that never answers is let go after a second)
+    if (now - botStepSent < 1) return 'step pending'
+    botStepBusy = false
+  }
+  if (!botPos || now - botWalked > 0.3 || flatDist(botPos, p) > 3.5) botPos = Vector3.clone(p)
+  const step = Math.min(0.25, Math.max(dt, now - botWalked))
+  botWalked = now
+  const gx = clamp(goal.x, DESK.x - SIDE_X + 0.8, DESK.x + SIDE_X - 0.8)
+  const gz = clamp(goal.z, FRONT_Z + 0.8, BACK_Z - 0.8)
+  // (never pull the avatar back: if it is already further along than the carried point, carry on from it)
+  if (Math.hypot(gx - p.x, gz - p.z) < Math.hypot(gx - botPos.x, gz - botPos.z)) botPos = Vector3.create(p.x, botPos.y, p.z)
+  const dx = gx - botPos.x
+  const dz = gz - botPos.z
+  const d = Math.hypot(dx, dz)
+  if (d < 0.2) return 'there'
+  const k = Math.min(d, BOT_SPEED * step) / d
+  const y = onY ?? (p.y < DESK.y + 0.6 ? DESK.y + 0.06 : p.y)
+  botPos = Vector3.create(botPos.x + dx * k, y, botPos.z + dz * k)
+  botStepBusy = true
+  botStepSent = now
+  void movePlayerTo({ newRelativePosition: botPos }).then(() => {
+    botStepBusy = false
+    botStepDone = now
+    botStepLag = botStepLag * 0.9 + (now - botStepSent) * 0.1
+  })
+  return 'step'
+}
+/** the bot plans like a careful person: how soon (s) the next thing it must jump passes it, counting the shockwave a
+ *  pound that has not landed yet will send (a slam's always; a stamp's once he locked it out of reach) and his
+ *  tantrum's pounding still to come. It stops moving BOT_PLAN s before that, stands, jumps, then moves again. */
+// (its own jump starts from wherever it stands: a person's settling before the jump is enough, 0.25 s still, the jump
+// asked JUMP_APEX_T before the thing passes)
+const BOT_PLAN = 0.25 + 0.52
+function botSoon(p: Vector3): number {
+  let t = Math.min(jumpPass(p), scythePass)
+  const wv = WAVE_SPEED[Fight.phase] * ramp().wave
+  if ((step.m === 'slam' || (step.m === 'stamp' && stampLocked && stampFar > 0)) && !landed) {
+    const land = Math.max(0, (POUND.at - ct) / Math.max(0.1, curSpeed))
+    t = Math.min(t, land + WAVE_BEAT_OUT + Math.max(0, flatDist(p, stampAt) - 0.5) / wv)
+  }
+  if (step.m === 'tantrum' && pounds < TANTRUM.pounds.length) {
+    const land = Math.max(0, (TANTRUM.pounds[pounds] - ct) / Math.max(0.1, curSpeed))
+    t = Math.min(t, land + WAVE_BEAT_OUT + Math.max(0, flatDist(p, world(POUND_MID)) - 0.5) / wv)
+  }
+  return t
+}
+/** The TEST player's own jumps (never the real player's): impulse jumps of the test player were cut short now and
+ *  then (the avatar put back on the desk at the top of a jump, always after a long frame), so the test player's jumps
+ *  are laid out frame by frame. Its fight jump is the fight jump's own arc: it leaves the desk 0.13 s after it is asked
+ *  (as a real jump does, measured), goes 1.42 m up and is 0.77 s in the air (JUMP_APEX, JUMP_G); its climb jumps (onto
+ *  his fist, onto his skull) go from where it stands to where it lands, no higher than the climb's jump. A blow ends
+ *  one. (lag: a step shows about 0.1 s after it is sent, so the arc is sent that much ahead) */
+const BOT_ARC = { lag: 0.03, h: 1.42, air: 2 * Math.sqrt((2 * 1.42) / 19.2) }
+let botArc: { t0: number; from: Vector3; to: Vector3; h: number; air: number } | null = null
+function botJump(p: Vector3, to?: Vector3, h = BOT_ARC.h, air = BOT_ARC.air) {
+  botArc = { t0: now, from: Vector3.clone(p), to: to ? Vector3.clone(to) : Vector3.clone(p), h, air }
+}
+function runBotArc(p: Vector3) {
+  if (!botArc) return
+  if (lastHurtAt > botArc.t0 || Fight.down) {
+    botArc = null
+    return
+  }
+  const t = now - botArc.t0 - BOT_ARC.lag
+  // (a step that does not answer is not waited for long: the jump goes on)
+  if (t < 0 || (botStepBusy && now - botStepSent < 0.12)) return
+  const u = Math.min(1, t / botArc.air)
+  const a = botArc.from
+  const b = botArc.to
+  // (a symmetric arc between them, h over the line from one to the other at its middle: for a jump on the spot, the
+  // fight jump's parabola)
+  const at = Vector3.create(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u + 4 * botArc.h * u * (1 - u), a.z + (b.z - a.z) * u)
+  if (u >= 1) botArc = null
+  botStepBusy = true
+  botStepSent = now
+  void movePlayerTo({ newRelativePosition: at }).then(() => {
+    botStepBusy = false
+    botStepDone = now
+  })
+  void p
+}
+/** the bot's run ends: lost (fired, midnight) or won (then, after the card, another night) */
+function botEnd(s: ReturnType<typeof fight>) {
+  const B = TEST_BOT!
+  if (s.mode === 'over' && botRunStart >= 0) {
+    console.log(`[bot] run ${botRun} (${B.name}): LOST (${s.why || 'fired'}) after ${s.elapsed.toFixed(0)} s of fighting, blows ${s.hits}/${BLOWS}, hits ${JSON.stringify(botHits)}`)
+    botRunStart = -1
+  }
+  if (s.mode === 'won' && Fight.state === 'won') {
+    if (botWonAt < 0) {
+      botWonAt = now
+      console.log(`[bot] run ${botRun} (${B.name}): WON in ${Fight.elapsed.toFixed(1)} s of fighting, ${(now - botRunStart).toFixed(1)} s from the intro to the card, hits ${JSON.stringify(botHits)}`)
+      botRunStart = -1
+    }
+    if (now - botWonAt > 14) {
+      botWonAt = -1
+      anotherNight()
+    }
+  }
+}
+function runBot(dt: number, p: Vector3, s: ReturnType<typeof fight>) {
+  const B = TEST_BOT!
+  // runs: a new one starts with the intro; a win or a firing ends it
+  if (s.mode === 'fight' && botRunStart < 0 && Fight.state !== 'won' && botWonAt < 0) {
+    botRunStart = now
+    botRun += 1
+    botHits = {}
+    botClimb = 'start'
+  }
+  if (Fight.down || s.mode !== 'fight' || !fighting()) return
+  // (on the desk, on his fist, or standing still on anything else: thrown onto his hand by a stomp, it walks off it)
+  botStillT = Math.abs(p.y - botStillY) < 0.005 && !botArc ? botStillT + dt : 0
+  botStillY = p.y
+  const grounded = p.y < DESK.y + 0.25 || (slump !== null && Math.abs(p.y - DESK.y - SLUMP_FISTS[1].top) < 0.3) || botStillT > 0.4
+  // ── the climb: walk to where the route starts, jump onto his forearm, run up his sleeve, hop onto his temple ──
+  if (slump && slump.open) {
+    const f = worldAt(SLUMP_FISTS[1].at, 0, 0, 0)
+    const start = Vector3.create(f.x - SLUMP_FISTS[1].half - 1.0, DESK.y, f.z)
+    const arm = SLUMP_ARMS[0]
+    const top = worldAt(Vector3.create(arm.to.x + 0.3, arm.to.y + 0.9, arm.to.z - 0.3), 0, 0, 0)
+    const low = worldAt(Vector3.create(arm.from.x, arm.from.y + 0.9, arm.from.z), 0, 0, 0)
+    const c = slump.crown
+    botWait = Math.max(0, botWait - dt)
+    if (botClimb === 'done') botClimb = 'start'
+    if (botClimb === 'start' && botSoon(p) < BOT_PLAN && p.y < DESK.y + 0.3) return
+    // (a slow player sees the chance late and takes the long way to it: the climb starts 2 x `slow` s late)
+    if (B.slow && !botAtStart) {
+      botAtStart = true
+      botWait = B.slow * 2
+    }
+    if (botClimb === 'start' && B.slow && botWait > 0 && p.y < DESK.y + 0.3) return
+    if (botClimb === 'start') {
+      if (p.y > DESK.y + 1.6) botClimb = 'sleeve'
+      else if (flatDist(p, start) > 0.35) botWalk(p, start, dt, DESK.y + 0.1)
+      else if (botWait <= 0) {
+        botClimb = 'jump1'
+        botWait = B.react + 0.9
+        // (onto the top of his fist)
+        botJump(p, Vector3.create(f.x - SLUMP_FISTS[1].half + 0.7, DESK.y + SLUMP_FISTS[1].top + 0.06, f.z), 0.9, 0.8)
+      }
+    } else if (botClimb === 'jump1') {
+      if (botWait <= 0) botClimb = p.y > DESK.y + 1.6 ? 'sleeve' : 'start'
+    } else if (botClimb === 'sleeve') {
+      if (p.y < DESK.y + 1.2) botClimb = 'start'
+      else if (flatDist(p, top) > 0.4) {
+        // (up the slope: the height of its top surface where the next step lands)
+        const k = clamp(1 - flatDist(p, top) / Math.max(0.1, flatDist(low, top)), 0, 1)
+        botWalk(p, top, dt, low.y + (top.y - low.y) * Math.min(1, k + 0.25) + 0.1)
+      } else if (B.slow && !botAtTop) {
+        botAtTop = true
+        botWait = B.slow
+      } else if (botWait <= 0) {
+        botClimb = 'hop'
+        botAtTop = false
+        botWait = 1.2
+        const dx = c.x - p.x
+        const dz = c.z - p.z
+        const n = Math.hypot(dx, dz) || 1
+        // (onto his skull)
+        botJump(p, Vector3.create(c.x - (dx / n) * 0.3, c.y + 0.1, c.z - (dz / n) * 0.3), 0.9, 0.7)
+      }
+    } else if (botClimb === 'hop' && botWait <= 0) botClimb = p.y > DESK.y + 1.2 ? 'sleeve' : 'start'
+    return
+  }
+  botClimb = 'start'
+  botAtTop = false
+  botAtStart = false
+  // ── what threatens: a pound's mark, a stub coming down, the mug's path, his beams, burns and burning edges ──
+  const sp = SPEED[Fight.phase]
+  let threat: { key: string; from?: Vector3; dir?: { x: number; z: number } } | null = null
+  if (step.m === 'tantrum' && pounds < TANTRUM.pounds.length && flatDist(p, world(POUND_MID)) < POUND_R + 2) threat = { key: 'tantrum', from: world(POUND_MID) }
+  // (a pound's mark follows you until he locks it: then run out of it)
+  else if ((step.m === 'slam' || step.m === 'stamp') && !landed && stampLocked && flatDist(p, stampAt) < POUND_R + 1.2) threat = { key: 'pound' + fight().seq, from: stampAt }
+  else {
+    const mc = mugComing(p)
+    const sc = stubComing(p)
+    if (mc) threat = { key: 'mug', dir: mc }
+    else if (sc) threat = { key: 'stub' + Math.round(sc.x) + ',' + Math.round(sc.z), from: Vector3.create(sc.x, DESK.y, sc.z) }
+    else if (spotOn && (flatDist(p, burnAt) < BEAM_R + 4 || grooveBurns(p.x, p.z))) threat = { key: 'beam', from: burnAt }
+    // (the burning groove his beam cut: off it, to whichever side is clear)
+    else if (grooveBurns(p.x, p.z)) {
+      const off = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: -1 }, { x: 0, z: 1 }].find((d) => !grooveBurns(p.x + d.x * 1.8, p.z + d.z * 1.8)) ?? { x: 0, z: -1 }
+      threat = { key: 'groove', dir: off }
+    }
+    else {
+      const a = threatAt(p)
+      if (a) threat = { key: 'burn', dir: a }
+    }
+  }
+  if (!threat) botThreat = null
+  else if (!botThreat || botThreat.key !== threat.key) botThreat = { key: threat.key, at: now }
+  if (threat && botThreat && now - botThreat.at >= B.react && grounded) {
+    // (feet planted for a jump that is about to be needed)
+    // (planned: it stops moving in time to stand and jump what is coming; only out of a pound's mark does it run on,
+    // and if that leaves it no time to jump, it takes the hit)
+    if (botSoon(p) < BOT_PLAN && !(threat.key.startsWith('pound') || threat.key === 'beam' || threat.key === 'groove')) {
+      botPlanLog -= dt
+      if (botPlanLog <= 0) {
+        botPlanLog = 0.5
+        console.log(`[bot] stands in ${threat.key} for a jump in ${botSoon(p).toFixed(2)} s (rollers/waves ${jumpPass(p).toFixed(2)}, arm ${scythePass.toFixed(2)})`)
+      }
+      return
+    }
+    let ax = threat.dir ? threat.dir.x : p.x - threat.from!.x
+    let az = threat.dir ? threat.dir.z : p.z - threat.from!.z
+    // (out of a stub's ring, away from every ring on the desk, as a person who sees them all)
+    if (threat.key.startsWith('stub')) {
+      ax = 0
+      az = 0
+      for (const q of stubsFalling()) {
+        const d = Math.max(0.5, Math.hypot(p.x - q.x, p.z - q.z))
+        if (d < 7) {
+          ax += (p.x - q.x) / (d * d)
+          az += (p.z - q.z) / (d * d)
+        }
+      }
+    }
+    // (out from under a fist: away from him too, toward the front of the desk, where his arm and hand do not stand
+    // in the way)
+    if (threat.key.startsWith('pound') || threat.key === 'tantrum') {
+      const n0 = Math.hypot(ax, az) || 1
+      ax /= n0
+      az = az / n0 - 0.8
+    }
+    if (Math.hypot(ax, az) < 0.1) ax = 1
+    if (Math.abs(p.x + ax * 3 - DESK.x) > SIDE_X - 2) ax = -Math.sign(p.x - DESK.x)
+    if (p.z + az * 3 < FRONT_Z + 1.5 || p.z + az * 3 > BACK_Z - 2) az = -az
+    // (and never out of one thing into another: of the ways near the one it wants, the first with no fire on it)
+    {
+      const n0 = Math.hypot(ax, az) || 1
+      const hot = (x: number, z: number) => burningAt(x, z, 0.8) || grooveBurns(x, z) || Math.abs(x - DESK.x) > SIDE_X - 1 || z < FRONT_Z + 0.8 || z > BACK_Z - 0.8
+      for (const deg of [0, 35, -35, 70, -70, 110, -110]) {
+        const a = (deg * Math.PI) / 180
+        const ux = (ax / n0) * Math.cos(a) - (az / n0) * Math.sin(a)
+        const uz = (ax / n0) * Math.sin(a) + (az / n0) * Math.cos(a)
+        if (!hot(p.x + ux * 1.5, p.z + uz * 1.5) && !hot(p.x + ux * 3, p.z + uz * 3)) {
+          ax = ux
+          az = uz
+          break
+        }
+      }
+    }
+    const n = Math.hypot(ax, az) || 1
+    const moved = botWalk(p, Vector3.create(p.x + (ax / n) * 4, p.y, p.z + (az / n) * 4), dt)
+    if (threat.key === 'beam') botFlee = { x: ax / n, z: az / n, at: now }
+    botGoalLog -= dt
+    if (botGoalLog <= 0) {
+      botGoalLog = 0.4
+      console.log(`[bot] away from ${threat.key} (${moved}) at ${xyz(p)}${threat.from ? ', it is ' + flatDist(p, threat.from).toFixed(1) + ' m off' : ''} (carried at ${botPos ? xyz(botPos) : '-'})`)
+    }
+    return
+  }
+  // (something to jump is coming: plant the feet and wait for it, as a person does)
+  if (botSoon(p) < BOT_PLAN + 0.3) return
+  // ── the stub: thrown at his head a reaction after it is in hand, with the aim's error ──
+  if (carrying) {
+    if (botCarryAt < 0) botCarryAt = now
+    if (now - botCarryAt > B.react + 0.35) {
+      botCarryAt = -1
+      const hd = headNow()
+      const e = Vector3.create((rng() * 2 - 1) * B.aim, (rng() * 2 - 1) * B.aim, 0)
+      const aimAt = Vector3.add(hd, e)
+      // (playing the phone's way: it taps the screen, and the tap throws)
+      if (touch()) uiTap()
+      else if (B.miss && rng() < B.miss) throwAtPoint(p, Vector3.add(hd, Vector3.create((rng() < 0.5 ? -1 : 1) * HEAD_R * 2.5, 0, 0)), 'beside his head (a miss)')
+      else if (Vector3.length(e) < HEAD_R) throwAtPoint(p, hd, 'his head', true)
+      else throwAtPoint(p, aimAt, 'beside his head')
+    }
+    return
+  }
+  const c = coldEmber()
+  if (c && grounded) {
+    const at = Vector3.create(c.x, DESK.y, c.z - 1.2)
+    if (Math.hypot(p.x - c.x, p.z - c.z) < 2.6) grabStub()
+    else if (!threatAt(at)) botWalk(p, at, dt, DESK.y + 0.1)
+    return
+  }
+  // ── his breath: behind the mug; his smoke: into the gap; otherwise in front of him ──
+  let goal = Vector3.create(DESK.x + 6, DESK.y, FRONT_Z + 3.5)
+  const m = mugResting()
+  if (m && flatDist(goal, m) < 3.5) goal = Vector3.create(DESK.x - 4, DESK.y, FRONT_Z + 3.5)
+  // (his arm: from the front edge, far from his elbow, where the sleeve passes fast enough to be jumped)
+  if (step.m === 'sweep') goal = Vector3.create(p.x, DESK.y, FRONT_Z + 1.4)
+  else if (step.m === 'breath' && m) goal = Vector3.create(m.x, DESK.y, m.z - 2.1)
+  else if (step.m === 'smoke' && wallOn) goal = Vector3.create(DESK.x + gapX, DESK.y, p.z)
+  else if (phoneRinging()) goal = Vector3.create(PHONE.x - 3.6, DESK.y, PHONE.z)
+  // (never back into a burn, nor where a stub's ring lies)
+  const nearStub = (q: Vector3) => stubsFalling().some((m) => Math.hypot(q.x - m.x, q.z - m.z) < 4)
+  // (nor under a fist still to land: the mark he locked, or the one following it)
+  const underFist = (q: Vector3) => (step.m === 'slam' || step.m === 'stamp') && !landed && flatDist(q, stampAt) < POUND_R + 1.5
+  const bad = (q: Vector3) => burningAt(q.x, q.z, 1.2) || threatAt(q) !== null || nearStub(q) || underFist(q) || grooveBurns(q.x, q.z)
+  for (let k = 0; k < 4 && (burningAt(goal.x, goal.z, 2.4) || bad(goal)); k++) goal = Vector3.create(goal.x + (k % 2 ? 5 : -5), DESK.y, goal.z + (k > 1 ? 3 : 0))
+  // (and not through any of it on the way: it looks along the way it would go, and waits where it is if that is bad)
+  const gd = flatDist(p, goal)
+  let clear = true
+  for (let d = 1.2; d < Math.min(gd, 6); d += 1.2) {
+    const q = Vector3.create(p.x + ((goal.x - p.x) / gd) * d, DESK.y, p.z + ((goal.z - p.z) / gd) * d)
+    if (bad(q)) clear = false
+  }
+  if (grounded && clear && !underFist(p)) botWalk(p, goal, dt)
+  // (its E on the phone: the same answer as a person's key)
+  if (phoneRinging() && Math.hypot(p.x - PHONE.x, p.z - PHONE.z) < 4.4) botPhone = true
+  void sp
+  void botGoalLog
+}
 /** the test switch's jump: an impulse with the same arc as the fight's jump (up ~2.8 m), and when it peaks */
 /** (the test jump: an impulse whose time above the hurt heights matches the fight's own jump, about 1.35 m up; it
  *  leaves the desk 0.14 s after it is asked (measured) and is at its top 0.36 s later: asked JUMP_APEX_T before the
@@ -3406,6 +4373,11 @@ let airStill = 0
 let airUp = -1
 let airTopT = 0
 let autoAsked = -1
+let jumpTrace: string[] = []
+let botGround = 0
+let botStillT = 0
+let botStillY = 0
+let botPrevY = 0
 let gutter = 0
 let jumpSet: '' | 'fight' | 'climb' = ''
 const reviveSeen = new Map<string, number>()

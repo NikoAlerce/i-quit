@@ -4,9 +4,12 @@
 // empty. Fades are carried down as explicit opacities (a container's opacity does not reach textures on every client).
 // In a cinematic only the letterbox and his words (as subtitles) stay.
 import ReactEcs, { UiEntity } from '@dcl/sdk/react-ecs'
+import { uiTap } from '../touch'
+import { Preload } from '../preload'
 import { BAR, CLOCK, SIGILS } from './atlas'
 import { measure, Rgba, Sprite, TEX, tint, Type, wrap } from './kit'
-import { BOSS_NAME, CHANCES, F, MOVES, TITLE, V } from './drive'
+import { BOSS_NAME, CHANCES, F, MOVES, TITLE, V, WON_TITLE } from './drive'
+import { BLOWS, MAX_HEARTS, PER_PHASE } from '../bossFight'
 
 const FIRE = tint(1, 0.42, 0.08)
 const LAMP = tint(0.55, 1, 0.62)
@@ -18,6 +21,10 @@ const TITLE_W = 600
 const LB_H = 150
 /** thinner on the phone's short canvas */
 const lbH = () => LB_H * V.S * (V.mobile ? 0.72 : 1)
+// (on the phone the client's own column on the left (its menu, the joystick under it) can reach further in, and the
+// canvas is a third shorter: the left third's words sit higher, clear of the joystick at the bottom left)
+const leftX = () => (V.mobile ? Math.max(LEFT * V.S, V.padL + 24 * V.S) : LEFT * V.S)
+const leftT = (desk: number, phone: number) => V.H * (V.mobile ? phone : desk)
 
 const smokeCrop = (i: number): [number, number, number, number] => [BAR.smoke[i][0], BAR.smoke[i][1], BAR.smoke[i][2], BAR.smoke[i][3]]
 const sigilCrop = (name: string): [number, number, number, number] => {
@@ -117,7 +124,7 @@ function BossPlate() {
   )
 }
 
-/** his nine blows under the tube, in three groups of three (a group per phase): lit embers are blows still to land */
+/** his six blows under the tube, in three pairs (a pair per phase): lit embers are blows still to land */
 function pips(X: number, y: number, W: number, S: number, A: number) {
   const em = BAR.ember
   const lamp = BAR.emberLamp
@@ -127,10 +134,10 @@ function pips(X: number, y: number, W: number, S: number, A: number) {
   for (let g = 0; g < 3; g++) {
     // each group sits under its third of the tube
     const cx = X + (BAR.x0 + ((BAR.x1 - BAR.x0) * (g + 0.5)) / 3) * k
-    for (let j = 0; j < 3; j++) {
-      const i = g * 3 + j
-      const left = i < 9 - F.hits
-      const x = cx + (j - 1) * size * 1.25 - size / 2
+    for (let j = 0; j < PER_PHASE; j++) {
+      const i = g * PER_PHASE + j
+      const left = i < BLOWS - F.hits
+      const x = cx + (j - (PER_PHASE - 1) / 2) * size * 1.25 - size / 2
       const pop = V.pip[i]
       const s2 = size * (1 + pop * 0.8)
       items.push(<Sprite key={'p' + i} src={TEX.bar} crop={[em[0], em[1], em[2], em[3]]} x={x - (s2 - size) / 2} y={y - (s2 - size) / 2} w={s2} h={s2} opacity={A * (left ? 1 : 0.18 + pop)} />)
@@ -176,10 +183,17 @@ function ClockColumn() {
   const off = CLOCK.offs[V.hand]
   const [cw, chh] = CLOCK.cell
   const hk = CK * S
-  const hs = HEART * S
+  // (more hearts in the same row: they shrink to fit)
+  const nh = Math.max(3, Math.min(MAX_HEARTS, F.maxHearts))
+  const hs = (HEART * S * 3) / nh
+  // where heart i sits: in a row under the dial; on the phone beside it, to its left (the short canvas keeps the column
+  // under it for your chance and what to do, above the round buttons at the bottom right)
+  const hx = (i: number) => (V.mobile ? X - 10 * S - (nh - i) * hs : X + dw - 14 * S - (nh - i) * hs)
+  const hy = V.mobile ? Y + dh - hs - 10 * S : Y + dh + 30 * S
+  const smoke = V.mobile ? { x: X - 60 * S - nh * hs, y: Y - 50 * S, w: dw + 120 * S + nh * hs, h: dh + 100 * S } : { x: X - 60 * S, y: Y - 50 * S, w: dw + 120 * S, h: dh + hs + 150 * S }
   return (
     <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
-      <Sprite src={TEX.bar} crop={smokeCrop(1)} x={X - 60 * S} y={Y - 50 * S} w={dw + 120 * S} h={dh + hs + 150 * S} opacity={0.7 * A} />
+      <Sprite src={TEX.bar} crop={smokeCrop(1)} x={smoke.x} y={smoke.y} w={smoke.w} h={smoke.h} opacity={0.7 * A} />
       <Sprite src={TEX.clock} crop={[0, 0, CLOCK.w, CLOCK.h]} x={X} y={Y} w={dw} h={dh} opacity={A} />
       <Sprite src={TEX.clock} crop={[0, 288, CLOCK.w, CLOCK.h]} x={X} y={Y} w={dw} h={dh} opacity={A * Math.min(1, V.heat * (0.75 + 0.25 * V.pulse))} />
       <Sprite src={TEX.clock} crop={[cell[0], cell[1], cw, chh]} x={X + off[0] * hk} y={Y + off[1] * hk - V.tick * 3 * S} w={cw * hk} h={chh * hk} opacity={A} />
@@ -187,17 +201,28 @@ function ClockColumn() {
       <Type text={label} finish="hot" cap={25 * S} x={X + dw - 18 * S} y={Y + dh - 40 * S} align="right" track={0} opacity={A * V.heat * (0.6 + 0.4 * V.pulse)} />
       <Type text={secs <= 0 ? 'AM' : 'PM'} finish="fire" cap={12 * S} x={X + dw - 18 * S} y={Y + dh - 6 * S} align="right" track={0.3} opacity={A} />
       <Type text={`-0:${F.stolen % 60 < 10 ? '0' : ''}${F.stolen % 60}`} finish="hot" cap={34 * S} x={X - 20 * S} y={Y + dh * 0.35 - V.steal * 20 * S} align="right" track={0} opacity={A * V.steal} />
-      {[0, 1, 2].map((i) => {
+      {Array.from({ length: nh }, (_, i) => i).map((i) => {
         const f = V.heart[i]
         const lit = i < F.hearts
         const fly = V.heartFly[i]
+        const inn = V.heartIn[i]
+        if (inn >= 0 && i < F.hearts) {
+          // (given back: it comes from the middle of the screen, three times as large, and settles into its place)
+          const k = inn * inn * (3 - 2 * inn)
+          const size = hs * (3 - 2 * k)
+          const x1 = hx(i)
+          const y1 = hy
+          const x = V.W / 2 - size / 2 + (x1 - (V.W / 2 - size / 2)) * k
+          const y = V.H * 0.38 - size / 2 + (y1 - (V.H * 0.38 - size / 2)) * k
+          return <Sprite key={'h' + i} src={TEX.hearts} crop={[0, 0, 160, 160]} x={x} y={y} w={size} h={size} opacity={A * Math.min(1, inn * 6)} />
+        }
         if (fly >= 0) {
           // (the lost heart: out of the row to the middle of the screen, three times as large, then it breaks and falls)
           const k = Math.min(1, fly / 0.25)
           const e = k * k * (3 - 2 * k)
           const size = hs * (1 + 2 * e)
-          const x0 = X + dw - 14 * S - (3 - i) * hs
-          const y0 = Y + dh + 30 * S
+          const x0 = hx(i)
+          const y0 = hy
           const x = x0 + (V.W / 2 - size / 2 - x0) * e
           // (it hangs there while the cracks spread, then the glass gives and the shards drop with weight)
           const fall = fly > 0.68 ? (fly - 0.68) * (fly - 0.68) * 2600 * S : 0
@@ -209,8 +234,8 @@ function ClockColumn() {
             key={'h' + i}
             src={TEX.hearts}
             crop={[(f % 3) * 160, Math.floor(f / 3) * 160, 160, 160]}
-            x={X + dw - 14 * S - (3 - i) * hs}
-            y={Y + dh + 30 * S + V.heartY[i] * S}
+            x={hx(i)}
+            y={hy + V.heartY[i] * S}
             w={hs}
             h={hs}
             opacity={A * (lit ? V.heartGlow : 1) * V.heartA[i]}
@@ -226,7 +251,7 @@ function YourSide() {
   const S = V.S
   const A = V.screen === 'title' || V.screen === 'won' || F.cinematic ? 0 : 1
   const xr = V.W - 56 * S + V.shakeX
-  let y = colTop() + (CLOCK.h * CK + 30 + HEART + 40) * S + V.shakeY
+  let y = colTop() + (V.mobile ? CLOCK.h * CK + 30 : CLOCK.h * CK + 30 + HEART + 40) * S + V.shakeY
   const items: any[] = []
   if (V.chanceA > 0.01 && V.chance && A) {
     const a = V.chanceA
@@ -273,8 +298,8 @@ function Cue() {
   const m = MOVES[V.cue]
   if (!m || a < 0.01) return null
   const S = V.S
-  const L = LEFT * S + V.cueBurst * 12 * S + V.shakeX
-  const T = V.H * 0.36 + V.shakeY
+  const L = leftX() + V.cueBurst * 12 * S + V.shakeX
+  const T = leftT(0.36, 0.27) + V.shakeY
   const fuseW = 360 * S
   const burn = fuseW * Math.min(1, V.cueWarn)
   const em = BAR.ember
@@ -301,24 +326,41 @@ function Words() {
   const items: any[] = []
   if (l.mode === 'sub') {
     const cap = 28 * S
-    const lines = wrap(l.text, cap, V.W - 300 * S, 0.06)
-    const base = V.H - lbH() * V.lb + lbH() * 0.48
+    // (on the phone: narrower, between the joystick and the round buttons, and never past the screen's bottom)
+    const lines = wrap(l.text, cap, V.W - (V.mobile ? 760 : 300) * S, 0.06)
+    const base0 = V.H - lbH() * V.lb + lbH() * 0.48
+    const base = V.mobile ? Math.min(base0, V.H - 12 * S - cap - (lines.length - 1) * 44 * S) : base0
+    const you = l.who === 'you'
     lines.forEach((s, i) => {
-      items.push(<Type key={'a' + i} text={s} finish="fire" cap={cap} x={V.W / 2} y={base + i * 44 * S} align="center" track={0.06} opacity={a} />)
-      items.push(<Type key={'b' + i} text={s} finish="hot" cap={cap} x={V.W / 2} y={base + i * 44 * S} align="center" track={0.06} opacity={a * hot} />)
+      items.push(<Type key={'a' + i} text={s} finish={you ? 'lamp' : 'fire'} cap={cap} x={V.W / 2} y={base + i * 44 * S} align="center" track={0.06} opacity={a} />)
+      if (!you) items.push(<Type key={'b' + i} text={s} finish="hot" cap={cap} x={V.W / 2} y={base + i * 44 * S} align="center" track={0.06} opacity={a * hot} />)
     })
   } else {
     if (F.cinematic) return null
     const cap = 38 * S
     const lines = wrap(l.text, cap, 520 * S, 0)
-    const L = LEFT * S
-    const T = V.H * 0.36 + (V.cueA > 0.2 ? 170 * S : 0)
+    const L = leftX()
+    const T = leftT(0.36, 0.27) + (V.cueA > 0.2 ? 170 * S : 0)
     lines.forEach((s, i) => backing(items, 's' + i, L, T + i * 56 * S, measure(s, cap, 0), cap, a))
     lines.forEach((s, i) => {
       items.push(<Type key={'a' + i} text={s} finish="fire" cap={cap} x={L} y={T + i * 56 * S} track={0} opacity={a} />)
       items.push(<Type key={'b' + i} text={s} finish="hot" cap={cap} x={L} y={T + i * 56 * S} track={0} opacity={a * hot} />)
     })
   }
+  return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
+}
+
+// ── the opening's stakes: what the night is about, in his fire and the lamp's light ──
+function Stakes() {
+  const k = F.stakes
+  if (k <= 0) return null
+  const S = V.S
+  const a = Math.min(1, k / 0.4) * Math.min(1, (F.stakesMax - k) / 0.3)
+  // (high on the screen, over the shot's top: his face is in the middle of it)
+  const y = V.H * 0.13
+  const items: any[] = []
+  items.push(<Type key="k0" text="NOBODY LEAVES THE FIRM." finish="fire" cap={52 * S} x={V.W / 2} y={y} align="center" track={0.06} opacity={a} />)
+  items.push(<Type key="k1" text="THE ELEVATOR LOCKS AT MIDNIGHT. GET PAST HIM." finish="lamp" cap={26 * S} x={V.W / 2} y={y + 86 * S} align="center" track={0.1} opacity={a} />)
   return <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>{items}</UiEntity>
 }
 
@@ -384,54 +426,86 @@ function Screens() {
   const S = V.S
   const t = V.screenT
   const items: any[] = []
-  const L = LEFT * S
-  const T = V.H * 0.32
+  const L = leftX()
+  const T = leftT(0.32, 0.24)
   if (V.screen === 'title') {
     const hot = Math.max(0, 1 - t / 1.6)
     let y = bigTitle(items, 't', TITLE, 'fire', 92 * S, L, T, A, hot, 0.04)
     y += 36 * S
-    subLine(items, 's1', '11:55 PM. FIVE MINUTES TO MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
-    const prompt = F.hint && F.hintLeft > 0 ? F.hint : 'CLICK HIM: I QUIT!'
+    subLine(items, 's1', '11:55 PM. THE ELEVATOR LOCKS AT MIDNIGHT.', 'fire', 19 * S, L + 4 * S, y, A * Math.min(1, t / 1.2))
+    // (on the phone: a tap anywhere, and no mouse drawn by it)
+    const prompt = V.touch ? 'TAP TO ASK FOR A RAISE' : 'CLICK TO ASK FOR A RAISE'
     const lines = wrap(prompt, 21 * S, 520 * S, 0.02)
     const py = y + 62 * S
+    const px = V.touch ? L + 4 * S : L + 60 * S
     const pa = A * Math.min(1, Math.max(0, (t - 1.2) / 0.6)) * (0.78 + 0.22 * Math.sin(V.t * 3))
-    lines.forEach((l, i) => backing(items, 'ps' + i, L + 60 * S, py + i * 36 * S, measure(l, 21 * S, 0.02), 21 * S, pa))
-    items.push(<Sprite key="mi" src={TEX.sigils} crop={sigilCrop('mouse')} x={L - 10 * S} y={py - 16 * S} w={60 * S} h={60 * S} opacity={pa} />)
-    lines.forEach((l, i) => items.push(<Type key={'p' + i} text={l} finish="lamp" cap={21 * S} x={L + 60 * S} y={py + i * 36 * S} track={0.02} opacity={pa} />))
+    lines.forEach((l, i) => backing(items, 'ps' + i, px, py + i * 36 * S, measure(l, 21 * S, 0.02), 21 * S, pa))
+    if (!V.touch) items.push(<Sprite key="mi" src={TEX.sigils} crop={sigilCrop('mouse')} x={L - 10 * S} y={py - 16 * S} w={60 * S} h={60 * S} opacity={pa} />)
+    lines.forEach((l, i) => items.push(<Type key={'p' + i} text={l} finish="lamp" cap={21 * S} x={px} y={py + i * 36 * S} track={0.02} opacity={pa} />))
   } else if (V.screen === 'phase') {
     const a = A * Math.min(1, t / 0.25) * Math.min(1, Math.max(0, (3.2 - t) / 0.5)) * (1 - V.cueA)
     const hot = Math.max(0, 1 - t / 1.4)
     bigTitle(items, 'n', V.phaseNum === 3 ? 'III' : 'II', 'fire', 120 * S, L, T, a, hot, 0)
   } else if (V.screen === 'won') {
+    // the result card, over the elevator's light: a forged-brass card in the middle of the screen, the title forged hot
+    // then cooling into the lamp's light, the time card's lines under it, a rank, and the way out
     const a = A * Math.min(1, t / 0.6)
     const lamp = Math.min(1, Math.max(0, (t - 0.2) / 1.2))
-    // forged hot, then it cools into the lamp's light
-    const cap = 92 * S
-    const lines = wrap(TITLE, cap, TITLE_W * S, 0.02)
-    lines.forEach((l, i) => backing(items, 'ws' + i, L, T + i * 118 * S, measure(l, cap, 0.02), cap, a))
-    lines.forEach((l, i) => {
-      items.push(<Type key={'wa' + i} text={l} finish="hot" cap={cap} x={L} y={T + i * 118 * S} track={0.02} opacity={a * (1 - lamp)} />)
-      items.push(<Type key={'wb' + i} text={l} finish="lamp" cap={cap} x={L} y={T + i * 118 * S} track={0.02} opacity={a * lamp} />)
-    })
-    const y = T + (lines.length - 1) * 118 * S + cap + 36 * S
+    // (on the phone a size smaller, so its corners stay clear of the joystick and the round buttons)
+    const S = V.S * (V.mobile ? 0.86 : 1)
+    const cw = Math.min(1180 * S, V.W - 80 * S)
+    const ch = 600 * S
+    const cx = (V.W - cw) / 2
+    const cy = V.H * (V.mobile ? 0.42 : 0.44) - ch / 2
+    const full = BAR.rows.full
+    const railH = (BAR.h * cw) / BAR.w
+    // a dark card on rolling smoke, brass rails top and bottom (the boss's bar, emptied of its fire)
+    items.push(<Sprite key="wk0" src={TEX.smoke} crop={[0, 0, 512, 192]} x={cx - 120 * S} y={cy - 80 * S} w={cw + 240 * S} h={ch + 160 * S} opacity={0.97 * a} />)
+    items.push(<Rule key="wk1" x={cx} y={cy} w={cw} h={ch} color={tint(0.03, 0.018, 0.012)} opacity={0.78 * a} />)
+    items.push(<Sprite key="wk2" src={TEX.bar} crop={[0, BAR.rows.empty, BAR.w, BAR.h]} x={cx} y={cy - railH * 0.55} w={cw} h={railH} opacity={a} />)
+    items.push(<Sprite key="wk3" src={TEX.bar} crop={[0, BAR.rows.empty, BAR.w, BAR.h]} x={cx} y={cy + ch - railH * 0.45} w={cw} h={railH} opacity={a} />)
+    void full
+    const mid = V.W / 2
+    let y = cy + 70 * S
+    const tcap = 118 * S
+    items.push(<Type key="wt0" text={WON_TITLE} finish="hot" cap={tcap} x={mid} y={y} align="center" track={0.03} opacity={a * (1 - lamp)} />)
+    items.push(<Type key="wt1" text={WON_TITLE} finish="lamp" cap={tcap} x={mid} y={y} align="center" track={0.03} opacity={a * lamp} />)
+    y += tcap + 46 * S
     if (F.clockedOut) {
-      subLine(items, 'w3', 'CLOCKED OUT ' + F.clockedOut, 'fire', 21 * S, L + 4 * S, y, a * lamp)
+      const b = a * Math.min(1, Math.max(0, (t - 0.5) / 0.6))
+      items.push(<Type key="wl1" text="NOBODY LEAVES THE FIRM. EXCEPT YOU." finish="fire" cap={34 * S} x={mid} y={y} align="center" track={0.08} opacity={b} />)
+      y += 74 * S
       const secs = Math.round(F.elapsed)
-      const best = F.best > 0 && F.wins > 1 ? `  -  BEST ${mmss(F.best)}` : ''
       const fired = Math.max(0, F.runs - 1 - (F.wins - 1))
-      subLine(items, 'w4', `IN ${mmss(secs)}  -  HURT ${F.hurts} TIMES  -  FIRED ${fired} TIMES${best}`, 'fire', 15 * S, L + 4 * S, y + 40 * S, a * lamp * 0.85, 0.24)
+      const c3 = a * Math.min(1, Math.max(0, (t - 0.9) / 0.6))
+      const cols = [
+        ['TIME', mmss(secs)],
+        ['HITS TAKEN', String(F.hurts)],
+        ['NIGHTS LOST', String(fired)]
+      ]
+      cols.forEach(([k, v], i) => {
+        const x = cx + cw * (0.2 + 0.3 * i)
+        items.push(<Type key={'wc' + i} text={k} finish="fire" cap={22 * S} x={x} y={y} align="center" track={0.2} opacity={c3 * 0.85} />)
+        items.push(<Type key={'wv' + i} text={v} finish="lamp" cap={46 * S} x={x} y={y + 36 * S} align="center" track={0.04} opacity={c3} />)
+      })
+      y += 120 * S
+      // the rank, with office humour for the time
+      const rank = secs < 180 ? 'MADE MAN' : secs < 210 ? "TWO WEEKS' NOTICE WAIVED" : "NO HARD FEELINGS. IT'S BUSINESS."
+      const c4 = a * Math.min(1, Math.max(0, (t - 1.4) / 0.6))
+      items.push(<Type key="wr0" text={rank} finish="hot" cap={36 * S} x={mid} y={y} align="center" track={0.08} opacity={c4} />)
+      const best = 'OUT AT ' + F.clockedOut + (F.best > 0 && F.wins > 1 ? `   -   BEST ${mmss(F.best)}` : '')
+      if (best) items.push(<Type key="wr1" text={best} finish="fire" cap={20 * S} x={mid} y={y + 54 * S} align="center" track={0.2} opacity={c4 * 0.8} />)
     }
-    if (F.state === 'won' && F.hintLeft > 0) {
-      const p = a * (0.7 + 0.3 * Math.sin(V.t * 2.6))
-      items.push(<Type key="w5" text={F.hint} finish="lamp" cap={22 * S} x={V.W / 2} y={V.H - 70 * S} align="center" track={0.06} opacity={p} />)
-    }
+    // the way out, under the card, breathing
+    const p = a * Math.min(1, Math.max(0, (t - 1.8) / 0.6)) * (0.75 + 0.25 * Math.sin(V.t * 2.6))
+    items.push(<Type key="w5" text="WALK INTO THE LIGHT" finish="lamp" cap={30 * S} x={mid} y={cy + ch + 46 * S} align="center" track={0.12} opacity={p} />)
   } else if (V.screen === 'fired') {
     const a = A * Math.min(1, t / 0.25)
     const hot = Math.max(0, 1 - t / 1.3)
     const fuse = Math.min(1, t / 3.2)
     const fw = 420 * S
     const em = BAR.ember
-    let y = bigTitle(items, 'f', "YOU'RE FIRED.", 'fire', 88 * S, L, T, a, hot, 0)
+    let y = bigTitle(items, 'f', V.firedTitle, 'fire', 88 * S, L, T, a, hot, 0)
     y += 36 * S
     subLine(items, 'f3', V.firedWhy, 'fire', 20 * S, L + 4 * S, y, a * Math.min(1, t / 0.9))
     subLine(items, 'f4', `BACK TO WORK  -  NIGHT ${F.runs + 1}`, 'hot', 17 * S, L + 4 * S, y + 56 * S, 0.9 * a, 0.24)
@@ -458,9 +532,29 @@ function Reticle() {
   )
 }
 
-export function Hud() {
+/** the phone's tap layer (src/touch.ts), see-through and on top of everything: over the whole screen in the lobby and the opening, where nothing else is
+ *  touched; over the top half only while you carry the stub, clear of the joystick and the round buttons below */
+// (only a mouse-down listener: bound to the pointer action as well (uiInputBinding), the layer fired that action by
+// itself on the desktop client, with no press, and started the night the moment the lobby showed)
+function TapLayer() {
+  if (!V.touch) return null
+  const st = F.state
+  const whole = st === 'wait' || st === 'intro'
+  const carry = F.prompt === 'TAP TO THROW'
+  if (!whole && !carry) return null
   return (
-    <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
+    <UiEntity
+      uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: whole ? '100%' : '55%' }}
+      onMouseDown={() => uiTap()}
+    />
+  )
+}
+
+export function Hud() {
+  // (keyed by the preloader's epoch: when a picture of ours that had failed to load comes in after all, the whole
+  // interface is made again, so what it had failed to draw is asked for anew; src/preload.ts)
+  return (
+    <UiEntity key={'hud' + Preload.epoch} uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%' }}>
       <Overlays />
       <Letterbox />
       <BossPlate />
@@ -468,8 +562,11 @@ export function Hud() {
       <YourSide />
       <Cue />
       <Words />
+      <Stakes />
       <Screens />
       <Reticle />
+      {F.fade > 0.01 ? <Rule key="fade" x={0} y={0} w={V.W} h={V.H} color={tint(0, 0, 0)} opacity={F.fade} /> : null}
+      <TapLayer />
     </UiEntity>
   )
 }

@@ -4,16 +4,19 @@
 import { engine, Entity, GltfContainer, Transform, UiCanvasInformation } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
-import { Fight } from '../bossFight'
+import { BLOWS, Fight, MAX_HEARTS } from '../bossFight'
+import { Device } from '../device'
 import { clean } from './kit'
 
 /** the name on the title card (the game has no name yet): change it here and only here */
 export const TITLE = 'I QUIT!'
+/** the result card's title: you got out of the Firm */
+export const WON_TITLE = "YOU'RE OUT."
 /** the Boss's name over his life */
 export const BOSS_NAME = 'THE BOSS'
 
 type Ember = { x: number; y: number; vx: number; vy: number; life: number; max: number; s: number }
-type Line = { text: string; t: number; len: number; mode: 'voice' | 'sub' }
+type Line = { text: string; t: number; len: number; mode: 'voice' | 'sub'; who: 'him' | 'you' }
 
 // the cue for each of his moves: what it is called on screen, its sigil, and what to do about it
 export const MOVES: Record<string, { word: string; sigil: string; act: string }> = {
@@ -44,6 +47,10 @@ export let F: typeof Fight = Fight
 export const V = {
   t: 0,
   mobile: false,
+  /** played by touch (the phone, or a computer told to play like one): taps, not clicks */
+  touch: false,
+  /** how far the client's own column on the left (its menu, and the joystick on a phone) reaches into our canvas */
+  padL: 0,
   /** layout scale (1 on desktop; smaller on the mobile canvas, which is only 720 tall) */
   S: 1,
   /** the canvas in virtual px */
@@ -72,14 +79,16 @@ export const V = {
   tick: 0,
   pulse: 0,
   // your hearts: flipbook frame per heart, -1 = not shown
-  heart: [0, 0, 0] as number[],
-  heartT: [9, 9, 9] as number[],
+  heart: [0, 0, 0, 0, 0, 0] as number[],
+  heartT: [9, 9, 9, 9, 9, 9] as number[],
   heartGlow: 1,
   /** each heart's jump (virtual px, up is negative) and opacity: the lost one falls off the row */
-  heartY: [0, 0, 0] as number[],
-  heartA: [1, 1, 1] as number[],
+  heartY: [0, 0, 0, 0, 0, 0] as number[],
+  heartA: [1, 1, 1, 1, 1, 1] as number[],
   /** the lost heart's flight to the middle of the screen (0..1 of its 0.6 s), -1 = none */
-  heartFly: [-1, -1, -1] as number[],
+  heartFly: [-1, -1, -1, -1, -1, -1] as number[],
+  /** a heart given back: its flight from the middle of the screen into its place in the row (0..1 of 0.7 s), -1 = none */
+  heartIn: [-1, -1, -1, -1, -1, -1] as number[],
   /** the impact frame: how hot the screen's edge is, and which edge */
   flare: 0,
   flareSide: 'bottom',
@@ -112,9 +121,10 @@ export const V = {
   screenA: 0,
   phaseNum: 1,
   firedWhy: '',
+  firedTitle: "YOU'RE FIRED.",
   hudA: 0,
-  // the nine blows: a pip per blow, each flares when it breaks
-  pip: [0, 0, 0, 0, 0, 0, 0, 0, 0] as number[],
+  // the six blows: a pip per blow, each flares when it breaks
+  pip: [0, 0, 0, 0, 0, 0] as number[],
   // a key prompt (E ...) and his theft of the clock
   prompt: '',
   promptA: 0,
@@ -180,19 +190,26 @@ export function setupDrive() {
     V.t += dt
     F = Fight
     V.mobile = isMobile()
+    V.touch = V.mobile || Device.mobile
     const canvas = UiCanvasInformation.getOrNull(engine.RootEntity)
     if (canvas && canvas.width > 0 && canvas.height > 0) {
-      const aspect = canvas.width / canvas.height
-      // the renderer keeps 1920x1080 (1600x720 on the phone app) whole and grows the looser axis
+      // the renderer keeps 1920x1080 (1600x720 on the phone app) whole and grows the looser axis, and lays the
+      // interface inside the device's safe area (the notch, the rounded corners and the system bars left out; nothing
+      // on a computer): our canvas is that area, in virtual px
       const vw = V.mobile ? 1600 : 1920
       const vh = V.mobile ? 720 : 1080
-      if (aspect >= vw / vh) {
-        V.H = vh
-        V.W = vh * aspect
-      } else {
-        V.W = vw
-        V.H = vw / aspect
-      }
+      const k = Math.min(canvas.width / vw, canvas.height / vh)
+      const ins = canvas.screenInsetArea
+      const il = ins?.left ?? 0
+      const ir = ins?.right ?? 0
+      const it = ins?.top ?? 0
+      const ib = ins?.bottom ?? 0
+      const w = canvas.width - il - ir
+      const h = canvas.height - it - ib
+      V.W = (w > canvas.width * 0.5 ? w : canvas.width) / k
+      V.H = (h > canvas.height * 0.5 ? h : canvas.height) / k
+      const ia = canvas.interactableArea
+      V.padL = ia && ia.left > il ? (ia.left - il) / k : 0
     }
     V.S = V.mobile ? 0.78 : 1
     const st = F.state
@@ -210,8 +227,8 @@ export function setupDrive() {
       V.ghost = hp
     }
     prevHp = hp
-    for (let i = 0; i < 9; i++) V.pip[i] = Math.max(0, V.pip[i] - dt * 1.5)
-    if (F.hits > prevHits && F.hits <= 9) for (let i = prevHits; i < F.hits; i++) V.pip[8 - i] = 1
+    for (let i = 0; i < BLOWS; i++) V.pip[i] = Math.max(0, V.pip[i] - dt * 1.5)
+    if (F.hits > prevHits && F.hits <= BLOWS) for (let i = prevHits; i < F.hits; i++) V.pip[BLOWS - 1 - i] = 1
     V.hp = hp < V.hp ? ease(V.hp, hp, 16, dt) : ease(V.hp, hp, 2.2, dt)
     V.ghostHold = Math.max(0, V.ghostHold - dt)
     if (V.ghostHold <= 0) V.ghost = Math.max(V.hp, ease(V.ghost, V.hp, 2.6, dt))
@@ -256,12 +273,17 @@ export function setupDrive() {
     // ── your hearts ──
     const n = F.hearts
     if (n < prevHearts) {
-      for (let i = n; i < prevHearts && i < 3; i++) V.heartT[i] = 0
+      for (let i = n; i < prevHearts && i < MAX_HEARTS; i++) V.heartT[i] = 0
       lostAt = V.t
     }
-    if (n > prevHearts) for (let i = prevHearts; i < n && i < 3; i++) V.heartT[i] = -0.4 // relight
+    if (n > prevHearts) for (let i = prevHearts; i < n && i < MAX_HEARTS; i++) {
+      V.heartT[i] = -0.4 // relight
+      // (a heart given back in the middle of a fight flies into the row; a new run's hearts just light)
+      if (prevHearts > 0) V.heartIn[i] = 0
+    }
     prevHearts = n
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < MAX_HEARTS; i++) {
+      if (V.heartIn[i] >= 0) V.heartIn[i] = V.heartIn[i] + dt / 0.7 >= 1 ? -1 : V.heartIn[i] + dt / 0.7
       V.heartT[i] += dt
       const tt = V.heartT[i]
       if (i < n) {
@@ -329,8 +351,8 @@ export function setupDrive() {
     if (F.banner !== prevBanner && F.bannerLeft > 0) {
       const text = clean(F.banner)
       // the result screens say it themselves; the one-word sounds are the 3D effects' job
-      if (!MUTE.has(text) && F.result !== 'fired' && !(F.result === 'won' && text.startsWith('YOU QUIT'))) {
-        V.line = { text, t: 0, len: F.bannerLeft, mode: 'voice' }
+      if (!MUTE.has(text) && F.result !== 'fired') {
+        V.line = { text, t: 0, len: F.bannerLeft, mode: 'voice', who: F.bannerWho }
       }
     }
     prevBanner = F.banner
@@ -366,7 +388,8 @@ export function setupDrive() {
       } else if (F.result === 'fired') {
         V.screen = 'fired'
         V.screenT = 0
-        V.firedWhy = F.clock <= 0 ? 'MIDNIGHT. HE KEEPS YOUR DESK.' : 'NO HEARTS LEFT. HE KEEPS YOUR DESK.'
+        V.firedWhy = F.clock <= 0 ? 'WELCOME TO THE FAMILY. FOREVER.' : "NO HEARTS LEFT. IT'S JUST BUSINESS."
+        V.firedTitle = F.clock <= 0 ? 'THE ELEVATOR IS LOCKED.' : "YOU'RE FIRED."
       }
     }
     prevResult = F.result

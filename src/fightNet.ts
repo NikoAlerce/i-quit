@@ -46,7 +46,9 @@ export const FightShared = engine.defineComponent('boss::FightShared', {
   /** why the last run was lost: 'midnight' | 'hearts' */
   why: Schemas.String,
   /** his RAGE gauge 0..1 (full: a tantrum, and his skull comes down) */
-  rage: Schemas.Float
+  rage: Schemas.Float,
+  /** the quiet mercy for this run (0-3): the gentlest owed among the players here who have lost since their last win */
+  easy: Schemas.Int
 })
 
 export const FightReport = engine.defineComponent('boss::FightReport', {
@@ -64,7 +66,9 @@ export const FightReport = engine.defineComponent('boss::FightReport', {
   /** standing on the pin mark (holds him down in the EXPOSED window) */
   pin: Schemas.Boolean,
   onDesk: Schemas.Boolean,
-  hurtN: Schemas.Int
+  hurtN: Schemas.Int,
+  /** runs this player has lost since their last win (0-3): the mercy they are owed */
+  easy: Schemas.Int
 })
 
 export type Shared = ReturnType<typeof FightShared.get>
@@ -82,7 +86,7 @@ export function setupFightNet(): void {
   shared = engine.addEntity()
   FightShared.create(shared, {
     run: 0, seq: 0, mode: 'wait', phase: 1, move: '', idx: 0, loop: 0, hits: 0, usedSeq: -1, lastHitBy: '', lastHitKind: '',
-    clock: 250, elapsed: 0, seed: 1, target: '', driver: '', crew: 1, gloat: false, why: '', rage: 0
+    clock: 250, elapsed: 0, seed: 1, target: '', driver: '', crew: 1, gloat: false, why: '', rage: 0, easy: 0
   })
   syncEntity(shared, [FightShared.componentId], SyncId.FIGHT)
   engine.addSystem((dt) => {
@@ -93,7 +97,7 @@ export function setupFightNet(): void {
       mine = engine.addEntity()
       FightReport.create(mine, {
         address: me, name: getPlayer()?.name ?? '', hearts: 3, down: false, run: -1, hitN: 0, hitSeq: -1, hitKind: '', quitN: 0,
-        reviveN: 0, reviveOf: '', pin: false, onDesk: false, hurtN: 0
+        reviveN: 0, reviveOf: '', pin: false, onDesk: false, hurtN: 0, easy: 0
       })
       syncEntity(mine, [FightReport.componentId])
     }

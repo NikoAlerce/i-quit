@@ -496,13 +496,31 @@ stem = lathe('lampstem', [(0.0, 0.8), (0.42, 0.8), (0.46, 0.95), (0.3, 1.1), (0.
 SHADE_Z, SHADE_Y = 6.9, 2.6
 SH_L, SH_R = 5.6, 1.35
 arm = tube('lamparm', [(0, 0, 5.6), (0, 0.5, 6.5), (0, 1.4, 7.7), (0, 2.2, 8.15), (0, SHADE_Y, SHADE_Z + SH_R * 0.8)], 0.12, lamp_brass, res=12)
-sec_out = [(SH_R * math.cos(a), SH_R * 0.82 * math.sin(a)) for a in np.linspace(math.radians(-8), math.radians(188), 24)]
+sec_out = [(SH_R * math.cos(a), SH_R * 0.82 * math.sin(a)) for a in np.linspace(math.radians(-8), math.radians(188), 48)]
 sec_in = [(x * 0.95, z * 0.95 - 0.02) for x, z in reversed(sec_out)]
+# cased glass: emerald outside, a white opal lining inside, the two closed along the bottom edges by a rolled rim
 shade_g = extrude_profile('shade', sec_out, SH_L, glass, caps=False)
 shade_i = extrude_profile('shadein', sec_in, SH_L, opal, caps=False)
+rims = [extrude_profile('shaderim', [a_, b_], SH_L, opal, caps=False) for a_, b_ in ((sec_out[0], sec_in[-1]), (sec_in[0], sec_out[-1]))]
+
+
+def face_axis(o, inward):
+    """turn every face of a shell round the shade's axis (x) to face it (inward) or away from it: the bake lights a
+    face from the side its normal points to, and the lining was baked from its back, facing the glass"""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    wrong = [f for f in bm.faces if (f.normal.dot(Vector((0, f.calc_center_median().y, f.calc_center_median().z))) > 0) == inward]
+    bmesh.ops.reverse_faces(bm, faces=wrong)
+    bm.to_mesh(o.data)
+    bm.free()
+
+
+face_axis(shade_g, inward=False)
+face_axis(shade_i, inward=True)
+cap_brass = brass('CapBrass', dark=0.2)
 caps = []
 for s in (-1, 1):
-    cap = lathe('cap', [(0.0, -0.07), (SH_R + 0.08, -0.07), (SH_R + 0.12, 0.0), (SH_R + 0.08, 0.07), (0.0, 0.07)], 40, lamp_brass)
+    cap = lathe('cap', [(0.0, -0.07), (SH_R + 0.08, -0.07), (SH_R + 0.12, 0.0), (SH_R + 0.08, 0.07), (0.0, 0.07)], 40, cap_brass)
     bm = bmesh.new()
     bm.from_mesh(cap.data)
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y < -0.12 * SH_R], context='VERTS')
@@ -538,7 +556,7 @@ acorn.rotation_euler = (math.radians(180), 0, 0)
 acorn.location = (1.6, SH_R * 0.25, -0.1 - 16 * 0.12 + 0.02)
 select([acorn])
 bpy.ops.object.transform_apply(location=True, rotation=True)
-shade = join([shade_g, shade_i, *caps, bulb, *beads, acorn], 'shade')
+shade = join([shade_g, shade_i, *rims, *caps, bulb, *beads, acorn], 'shade')
 # the shade hangs in front of the stem, its open side tipped toward the desk in front of it
 shade.rotation_euler = (math.radians(14), 0, 0)
 shade.location = (0, SHADE_Y, SHADE_Z)
@@ -550,6 +568,100 @@ made['lamp']['lamp'] = [lamp]
 BULB_AT = (Matrix.Translation((LB[0], LB[1], 0)) @ Matrix.Rotation(math.radians(-LAMP_YAW), 4, 'Z')
            @ Vector((0, SHADE_Y - 0.45 * math.sin(math.radians(14)), SHADE_Z + 0.45 * math.cos(math.radians(14)))))
 print('BULB at', tuple(round(v, 2) for v in BULB_AT), '(stage.LAMP_BULB', stage.LAMP_BULB, ')')
+# The shade as it shows in its own bake. Baked plainly, the glass is one even green (its glow a constant), the bulb a
+# clipped white and the brass caps a mirror of it, flat shapes seen from below in the lobby and the intro. So in their own bake
+# they show the bulb's light worked out here: by the distance to the bulb (a tube 1.8 long) and the slant toward it, warm
+# and bright next to it, falling off toward the rims and the ends. Every other surface (desk, props) still sees them as
+# they were (Light Path: in a bake the surface baked is the "camera ray"), so the other bakes do not change.
+BULB_DIR = Vector((math.cos(math.radians(-LAMP_YAW)), math.sin(math.radians(-LAMP_YAW)), 0.0))
+BULB_A = BULB_AT - BULB_DIR * 0.9
+
+
+def V(nt, op, a, b=None, scale=None, out='Vector'):
+    n = nt.nodes.new('ShaderNodeVectorMath')
+    n.operation = op
+    for i, v in enumerate((a, b)):
+        if v is None:
+            continue
+        if isinstance(v, (tuple, Vector)):
+            n.inputs[i].default_value = tuple(v)
+        else:
+            nt.links.new(v, n.inputs[i])
+    if scale is not None:
+        nt.links.new(scale, n.inputs['Scale'])
+    return n.outputs[out]
+
+
+def bulb_axis(nt):
+    """(position, how far along the bulb's tube the nearest point of it is: 0..1.8)"""
+    pos = nt.nodes.new('ShaderNodeNewGeometry')
+    t = M(nt, 'MINIMUM', M(nt, 'MAXIMUM', V(nt, 'DOT_PRODUCT', V(nt, 'SUBTRACT', pos.outputs['Position'], BULB_A), BULB_DIR, out='Value'), 0.0), 1.8)
+    return pos, t
+
+
+def from_bulb(nt, k, soft, floor, through=False):
+    """k * cos / (d^2 + soft): the bulb's light on this surface (through: the light coming out through it)"""
+    geo, t = bulb_axis(nt)
+    near = V(nt, 'ADD', V(nt, 'SCALE', BULB_DIR, scale=t), BULB_A)
+    to = V(nt, 'SUBTRACT', near, geo.outputs['Position'])
+    d2 = V(nt, 'DOT_PRODUCT', to, to, out='Value')
+    cos = V(nt, 'DOT_PRODUCT', geo.outputs['Normal'], V(nt, 'NORMALIZE', to), out='Value')
+    if through:
+        cos = M(nt, 'MULTIPLY', cos, -1.0)
+    return M(nt, 'DIVIDE', M(nt, 'MULTIPLY', M(nt, 'MAXIMUM', cos, floor), k), M(nt, 'ADD', d2, soft))
+
+
+def mottle(nt, scale, lo, hi):
+    """cased glass is never quite even: a soft unevenness, lo..hi"""
+    n = N(nt, 'ShaderNodeTexNoise', Scale=scale, Detail=4.0, Roughness=0.55)
+    nt.links.new(nt.nodes.new('ShaderNodeNewGeometry').outputs['Position'], n.inputs['Vector'])
+    return M(nt, 'ADD', lo, M(nt, 'MULTIPLY', n.outputs['Fac'], hi - lo))
+
+
+def own_look(m, surface):
+    nt = m.node_tree
+    out = nt.nodes['Material Output']
+    lp = nt.nodes.new('ShaderNodeLightPath')
+    mix = nt.nodes.new('ShaderNodeMixShader')
+    nt.links.new(lp.outputs['Is Camera Ray'], mix.inputs[0])
+    nt.links.new(out.inputs['Surface'].links[0].from_socket, mix.inputs[1])
+    nt.links.new(surface, mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs['Surface'])
+
+
+# the lining: warm white where the bulb is close, falling off toward the rims and the ends
+nt = opal.node_tree
+em = nt.nodes.new('ShaderNodeEmission')
+em.inputs['Color'].default_value = (1.0, 0.63, 0.33, 1)   # the bulb's tungsten on a white opal
+nt.links.new(M(nt, 'MULTIPLY', from_bulb(nt, 0.42, 0.05, 0.12), mottle(nt, 3.0, 0.9, 1.08)), em.inputs['Strength'])
+own_look(opal, em.outputs[0])
+# the glass: deep emerald, glowing through where the bulb is under it, darker toward its edges; the clear coat keeps
+# its gloss
+nt = glass.node_tree
+gb = nt.nodes.new('ShaderNodeBsdfPrincipled')
+gb.inputs['Base Color'].default_value = (0.004, 0.04, 0.018, 1)
+gb.inputs['Roughness'].default_value = 0.05
+gb.inputs['Coat Weight'].default_value = 1.0
+gb.inputs['Coat Roughness'].default_value = 0.05
+gb.inputs['Emission Color'].default_value = (0.06, 0.5, 0.17, 1)
+nt.links.new(M(nt, 'MULTIPLY', from_bulb(nt, 0.3, 0.2, 0.2, through=True), mottle(nt, 2.2, 0.8, 1.15)), gb.inputs['Emission Strength'])
+own_look(glass, gb.outputs[0])
+# the end caps' insides: brass seeing the lit lining, in a blurred, dimmed reflection (a mirror of it bakes to a flat
+# white half-disc)
+nt = cap_brass.node_tree
+cb = nt.nodes.new('ShaderNodeBsdfPrincipled')
+cb.inputs['Base Color'].default_value = (0.2, 0.13, 0.055, 1)
+cb.inputs['Metallic'].default_value = 1.0
+cb.inputs['Roughness'].default_value = 0.5
+own_look(cap_brass, cb.outputs[0])
+# the bulb: a frosted tube, white-hot in the middle, amber toward its ends
+nt = bulb_m.node_tree
+_, t = bulb_axis(nt)
+along = M(nt, 'ABSOLUTE', M(nt, 'SUBTRACT', M(nt, 'DIVIDE', t, 0.9), 1.0))
+em = nt.nodes.new('ShaderNodeEmission')
+nt.links.new(ramp(nt, along, [(0.0, (1.0, 0.89, 0.7)), (0.55, (1.0, 0.77, 0.47)), (1.0, (1.0, 0.56, 0.23))]), em.inputs['Color'])
+nt.links.new(M(nt, 'SUBTRACT', 1.6, M(nt, 'MULTIPLY', along, 1.0)), em.inputs['Strength'])
+own_look(bulb_m, em.outputs[0])
 
 # ───────────────────────── the things on the desk ─────────────────────────
 props = []
@@ -754,7 +866,10 @@ pc = mixc(nt, ink, (0.78, 0.76, 0.70, 1), (0.06, 0.06, 0.08, 1))
 nt.links.new(pc, b.inputs['Base Color'])
 
 
-def sheet(name, w, h, loc, rz, curl=0.0, z0=0.0, segs=8):
+def sheet(name, w, h, loc, rz, curl=0.0, z0=0.0, segs=8, thick=0.02, m=None):
+    """A sheet lying on something: its top (curled up along its width), its edges `thick` deep, no underside (the
+    underside of a sheet lying down is never seen, and baked it is black: with the material shown on both sides, a black
+    underside a hair under the top wins the depth test from some distances and the sheet goes black)."""
     bm = bmesh.new()
     g = bm.loops.layers.uv.new('page')
     grid = [[bm.verts.new((-w / 2 + w * i / segs, -h / 2 + h * j / segs, z0 + curl * ((i / segs - 0.5) * 2) ** 2))
@@ -768,15 +883,47 @@ def sheet(name, w, h, loc, rz, curl=0.0, z0=0.0, segs=8):
     bm.to_mesh(me)
     bm.free()
     o = obj(name, me)
-    me.materials.append(paper_m)
-    o.modifiers.new('thick', 'SOLIDIFY').thickness = 0.02
+    me.materials.append(m or paper_m)
+    o.modifiers.new('thick', 'SOLIDIFY').thickness = thick
     apply_mods(o)
-    return place(o, loc, rz)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.normal_update()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.5], context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
+    o = place(o, loc, rz)
+    o['rect'] = (loc[0], loc[1], w, h, rz)
+    return o
 
 
+def cull_under(o, covers, margin):
+    """Delete the top of a sheet where other sheets lying on it hide it (each corner of a face at least `margin` inside
+    one of them): baked, those parts are black, and nothing is gained by keeping them."""
+    def inside(p, rect):
+        cx, cy, w, h, rz = rect
+        c, s = math.cos(math.radians(-rz)), math.sin(math.radians(-rz))
+        dx, dy = p.x - cx, p.y - cy
+        return abs(dx * c - dy * s) < w / 2 - margin and abs(dx * s + dy * c) < h / 2 - margin
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.normal_update()
+    hid =[f for f in bm.faces if f.normal.z > 0.5 and all(any(inside(v.co, r) for r in covers) for v in f.verts)]
+    bmesh.ops.delete(bm, geom=hid, context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(o.data)
+    bm.free()
+    print('CULL', o.name, len(hid), 'hidden faces')
+
+
+# Heights: every surface that lies over another is at least GAP above it, so the two never fight for the same pixels
+# from where the camera can be (5 to 40 m away, often low and grazing).
+GAP = 0.025
 A4 = (4.2, 5.94)
-letter = sheet('letter', *A4, (-2.6, 1.4, BLOT[2] + 0.01), rz=-9, curl=0.05)
-under_ = sheet('letter2', *A4, (-2.1, 1.0, BLOT[2] + 0.005), rz=4, curl=0.02)
+under_ = sheet('letter2', *A4, (-2.1, 1.0, BLOT[2] + GAP), rz=4, curl=0.01, segs=24)
+LETTER_Z, LETTER_CURL = BLOT[2] + GAP + 0.01 + GAP, 0.05
+letter = sheet('letter', *A4, (-2.6, 1.4, LETTER_Z), rz=-9, curl=LETTER_CURL)
+cull_under(under_, [letter['rect']], 0.06)
 stamp_t = bpy.data.curves.new('stamp', 'FONT')
 stamp_t.body = 'FIRED'
 stamp_t.size = 0.9
@@ -789,14 +936,30 @@ bpy.ops.object.convert(target='MESH')
 st = bpy.context.view_layer.objects.active
 st.data.materials.clear()
 st.data.materials.append(mat('StampInk', color=(0.55, 0.02, 0.02), rough=0.7))
-place(st, (-2.3, 0.0, BLOT[2] + 0.04), rz=-9 + 14)
+place(st, (-2.3, 0.0, 0.0), rz=-9 + 14)
+# the ink follows the letter's curl, GAP over it
+lx_, ly_, lw_, _, lrz = letter['rect']
+c_, s_ = math.cos(math.radians(lrz)), math.sin(math.radians(lrz))
+for v in st.data.vertices:
+    u_ = ((v.co.x - lx_) * c_ + (v.co.y - ly_) * s_) / (lw_ / 2)
+    v.co.z += LETTER_Z + LETTER_CURL * u_ * u_ + GAP
+bm = bmesh.new()
+bm.from_mesh(st.data)
+bm.normal_update()
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.5], context='FACES')
+bm.to_mesh(st.data)
+bm.free()
+# the stack of files on the right: a manila folder on the desk, twelve sheets on it, each GAP over the one below, its
+# edges reaching down to it; what the sheets above hide is not kept
+folder_m = mat('Manila', color=(0.55, 0.40, 0.20), rough=0.75)
+FOLDER_T = 0.04
+folder = sheet('folder', 4.9, 6.6, (17.5, -6.0, FOLDER_T), rz=6, segs=16, thick=FOLDER_T, m=folder_m)
 stack = []
 for i in range(12):
-    stack.append(sheet('file', *A4, (17.5 + rng.uniform(-0.15, 0.15), -6.0 + rng.uniform(-0.15, 0.15), 0.0), rz=8 + rng.uniform(-5, 5),
-                       z0=0.03 + i * 0.035, segs=2))
-folder_m = mat('Manila', color=(0.55, 0.40, 0.20), rough=0.75)
-folder = box('folder', (4.6, 6.3, 0.04), (17.5, -6.0, 0.02), folder_m, bevel=0.01, segs=1)
-place(folder, (0, 0, 0), rz=0)
+    stack.append(sheet('file', *A4, (17.5 + rng.uniform(-0.15, 0.15), -6.0 + rng.uniform(-0.15, 0.15), FOLDER_T + GAP * (i + 1)),
+                       rz=8 + rng.uniform(-5, 5), segs=16, thick=GAP))
+for i, s in enumerate([folder, *stack]):
+    cull_under(s, [q['rect'] for q in stack[i:]], 0.06)
 papers = join([letter, under_, st, *stack, folder], 'papers')
 props.append(papers)
 made['props']['props'] = props

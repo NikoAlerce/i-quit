@@ -1,21 +1,28 @@
 # I QUIT!
 
-A single-player boss fight for Decentraland (SDK7), made for the game jam **Game Over: Final Boss** (24-30 Nov 2026).
+A boss fight for Decentraland (SDK7), alone or with up to four players, made for the game jam **Game Over 2026: The
+Final Boss Fight** (24-30 Nov 2026). Play it in the World **iquit.dcl.eth**
+(https://decentraland.org/play/?realm=iquit.dcl.eth).
 
-You are a tiny employee standing on a giant office desk at night. You came to quit. Behind the desk sits the Boss, a
-skeleton in a business suit with fire in his eyes, and he will not let you leave before midnight. Survive his blows
-(fists slammed on the desk, a backhand sweep, a burning gaze, a breath of fire, a wall of cigar smoke) and hit back when
-he gives you a chance, through three phases, before the clock reaches 12:00. When he falls, the elevator at the far end
-opens.
+You are a tiny employee standing on a giant office desk at night. You came to ask for a raise; the Boss, a skeleton in
+a pinstripe suit, laughed, so you quit. But nobody leaves the Firm: the only way out is the elevator behind him, and it
+locks at midnight. Dodge what he throws (cigar stubs, his coffee mug, his pens, his fists, his arm, the beams of his
+eyes, a breath of fire), throw the stub that burns blue back at his head, make him lose his temper, and when he
+collapses in a tantrum climb his arm and stomp his skull: six stomps, two in each of three phases, before the clock
+reaches 12:00. After a loss the next night is a little easier.
 
 ## Controls
 
+- **Click**: start (ask for a raise); click again to skip the opening
 - **W A S D**: move
-- **Space**: jump (over the breath of fire)
-- **Click**: hit (the Boss to start the fight, his fists when they are stuck in the desk, his skull when it is down)
+- **Space**: jump (the wall of fire, whatever rolls at you, his arm)
+- **Left click near the blue stub**: pick it up; aim the brass reticle with the mouse and **left click** to throw it
+  at his head
+- When he collapses in a tantrum: run up his forearm and jump on his skull
 
-The fight starts when you click the Boss, or by itself after a while on the desk. You have three hearts; losing them
-all, or reaching midnight, starts the fight again.
+On a phone: tap to start, walk onto the blue flame to pick it up, tap to throw.
+
+You have four hearts and five minutes on the clock; losing all hearts, or reaching midnight, starts another night.
 
 ## Run it locally
 

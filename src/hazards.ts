@@ -17,6 +17,7 @@ import {
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { emitter, emitterOn } from './budget'
+import { Device, onDevice } from './device'
 import { burst, decal, flash, lay, park, quad, sfx, stream, streamPlane, TEX, warnCloser, warnLane, warnRing } from './fightFx'
 import { DESK } from './office'
 
@@ -41,8 +42,8 @@ const flat = (a: Vector3, x: number, z: number) => Math.hypot(a.x - x, a.z - z)
 export const JUMP_APEX = 1.42
 export const JUMP_G = 19.2
 export const DODGE_WINDOW = 0.3
-/** the window by phase: a little more room while you learn him, less at the end */
-const WINDOW_BY_PHASE = [0.3, 0.4, 0.32, 0.28]
+/** the window by phase: room while you learn him, the most in phase 2 (stamps, waves and sweeps together), a little less at the end */
+const WINDOW_BY_PHASE = [0.3, 0.4, 0.42, 0.36]
 let dodgeWindow = DODGE_WINDOW
 /** the phase the hazards are tuned for (the window above; phase 1's shockwaves stand lower) */
 let hzPhase = 1
@@ -67,6 +68,8 @@ const onDesk = (p: Vector3) => Math.abs(p.x - DESK.x) < EDGE_X + 0.5 && Math.abs
 type Wave = {
   x: number; z: number; r: number; speed: number; delay: number; max: number; ring: Entity; segs: Entity[]; back: Entity[]; sparks: Entity[]; dust: Entity[]
   hit: boolean; live: boolean; near: boolean; turn: number
+  /** its two rings of panels (fewer, wider ones on a phone) */
+  rf: Ring; rb: Ring
 }
 // (a panel's picture is laid by index, so a wave's panels go round the ring in order from where it starts: w.turn)
 const waves: Wave[] = []
@@ -78,6 +81,12 @@ const RINGS = {
   back: { n: 40, len: 2.1, u: 0.15, u0: 3.3, drift: -0.035, back: 0.75, tall: 0.72, glow: 0.85, col: Color3.create(1, 0.66, 0.45) }
 }
 type Ring = typeof RINGS.front
+// on a phone (which counts every material in the scene, and allows 500) the same curtain in panels twice as wide: half
+// as many, the picture across each twice as long, so it reads the same; only its curve is a little more faceted
+const RINGS_LEAN = {
+  front: { ...RINGS.front, n: 36, len: RINGS.front.len * 2, u: RINGS.front.u * 2 },
+  back: { ...RINGS.back, n: 20, len: RINGS.back.len * 2, u: RINGS.back.u * 2 }
+}
 function panels(r: Ring): Entity[] {
   return Array.from({ length: r.n }, (_, i) => {
     // panel i shows the stretch of the picture after panel i - 1's: laid in order they make one unbroken curtain
@@ -154,11 +163,14 @@ export function spawnWave(x: number, z: number, speed: number, delay = 0, reach 
   let w = waves.find((q) => !q.live)
   if (!w) {
     const ring = quad(TEX('firering'), Color3.create(1, 0.7, 0.45), 0.75, 0.9)
-    const segs = panels(RINGS.front)
-    const back = panels(RINGS.back)
+    const set = Device.mobile ? RINGS_LEAN : RINGS
+    const rf = set.front
+    const rb = set.back
+    const segs = panels(rf)
+    const back = panels(rb)
     const sparks = Array.from({ length: WAVE_SPARKS }, waveSparks)
     const dust = Array.from({ length: WAVE_DUST }, waveDust)
-    w = { x, z, r: 0, speed, delay, max: 0, ring, segs, back, sparks, dust, hit: false, live: true, near: false, turn: 0 }
+    w = { x, z, r: 0, speed, delay, max: 0, ring, segs, back, sparks, dust, hit: false, live: true, near: false, turn: 0, rf, rb }
     waves.push(w)
   }
   // far enough to pass the desk's farthest corner
@@ -203,8 +215,8 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
     // the flames, two rings of them, only where they are over the desk; they stand up as the wave leaves the fist and
     // sink a little as it runs out
     const h = FLAME_H * (hzPhase === 1 ? 0.7 : 1) * Math.min(1, 0.4 + w.r / 5) * (1 - 0.25 * Math.max(0, w.r / w.max - 0.6))
-    const on = layRing(w, w.segs, RINGS.front, w.r, h)
-    layRing(w, w.back, RINGS.back, w.r - RINGS.back.back, h * RINGS.back.tall)
+    const on = layRing(w, w.segs, w.rf, w.r, h)
+    layRing(w, w.back, w.rb, w.r - w.rb.back, h * w.rb.tall)
     // sparks and dust spread along the lit stretch
     const fx = [...w.sparks, ...w.dust]
     fx.forEach((e, i) => {
@@ -223,6 +235,7 @@ function runWaves(dt: number, p: Vector3 | null, hurt: Hurt): void {
     }
     if (d > before - WAVE_BAND && d < w.r + WAVE_BAND && feet(p) < clearHeight((WAVE_BAND * 2) / w.speed)) {
       w.hit = true
+      console.log(`[fight] wave burns feet at ${feet(p).toFixed(2)} m (clear ${clearHeight((WAVE_BAND * 2) / w.speed).toFixed(2)}), ${(d - w.r).toFixed(2)} m from its flames`)
       hurt(Vector3.create(w.x, DESK.y, w.z), 0.8, 'wave')
     }
   }
@@ -390,6 +403,10 @@ export const mugResting = () => mugAt
 export function anyLive(): boolean {
   return rollers.some((r) => r.live && !r.rest) || waves.some((w) => w.live) || thrown.some((t) => t.gone && t.stage !== 'rest') || embers.some((m) => m.live && !m.landed)
 }
+/** a pen still to come at any of these players (not yet sent, or not yet past them the way it rolls) */
+export function rollersComing(ps: Vector3[]): boolean {
+  return rollers.some((r) => r.live && !r.rest && !r.hit && (r.delay > 0 || ps.some((p) => (p.x - r.x) * r.dir > -1.5)))
+}
 /** (the test player's hook) the swatted mug rolling at `p` (too tall to jump): which way to step out of its path */
 export function mugComing(p: Vector3): { x: number; z: number } | null {
   for (const t of thrown) {
@@ -403,13 +420,32 @@ export function mugComing(p: Vector3): { x: number; z: number } | null {
   }
   return null
 }
+/** (the test player's hook) every stub still in the air: where each will land */
+export const stubsFalling = () => embers.filter((m) => m.live && !m.landed && !m.cold).map((m) => ({ x: m.x, z: m.z }))
 /** (the test player's hook) a stub about to land near `p`: where, and in how long */
 export function stubComing(p: Vector3): { x: number; z: number; t: number } | null {
   for (const m of embers) {
     if (!m.live || m.landed || m.cold) continue
-    if (flat(p, m.x, m.z) < EMBER_R + 1) return { x: m.x, z: m.z, t: Math.max(0, m.delay + m.flight - m.t) }
+    if (flat(p, m.x, m.z) < EMBER_R + 1.6) return { x: m.x, z: m.z, t: Math.max(0, m.delay + m.flight - m.t) }
   }
   return null
+}
+/** (the test player's hook) seconds until the middle of the next thing that a JUMP clears is over `p`: a roller or a
+ *  shockwave (not the mug, not a stub: those are stepped away from) */
+export function jumpPass(p: Vector3): number {
+  let best = Infinity
+  for (const r of rollers) {
+    if (!r.live || r.delay > 0 || r.rest || r.hit) continue
+    const k = ROLL[r.kind]
+    const gap = (p.x - r.x) * r.dir
+    if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && gap > -0.2) best = Math.min(best, Math.max(0, gap) / r.speed)
+  }
+  for (const w of waves) {
+    if (!w.live || w.hit || flat(p, w.x, w.z) > w.max + 0.5) continue
+    const gap = flat(p, w.x, w.z) - w.r
+    if (gap > -0.2) best = Math.min(best, Math.max(0, gap) / w.speed + Math.max(0, w.delay))
+  }
+  return best
 }
 /** the test switch's hook: seconds until the middle of the next roller or shockwave is over `p` (Infinity if none) */
 export function nextPass(p: Vector3): number {
@@ -496,8 +532,11 @@ function runRollers(dt: number, p: Vector3 | null, hurt: Hurt): void {
       r.near = true
       console.log('[fight] roller near')
     }
-    if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && Math.abs(p.x - r.x) < k.r + 0.4 && feet(p) < clearHeight((2 * (k.r + 0.4)) / Math.max(1, r.speed))) {
+    // (a pen hurts feet lower than its own top and a hand's breadth: a jump on the tell always clears it)
+    const penTop = Math.min(clearHeight((2 * (k.r + 0.4)) / Math.max(1, r.speed)), 2 * k.r + 0.12)
+    if (Math.abs(p.z - r.z) < k.len / 2 + 0.3 && Math.abs(p.x - r.x) < k.r + 0.4 && feet(p) < penTop) {
       r.hit = true
+      console.log(`[fight] roller hits feet at ${feet(p).toFixed(2)} m (clear ${penTop.toFixed(2)}), ${((p.x - r.x) * r.dir).toFixed(2)} m ahead of its middle, ${r.speed.toFixed(1)} m/s, ${r.kind}`)
       hurt(Vector3.create(r.x - r.dir * 2, DESK.y, p.z), 0.8, 'roll')
     }
   }
@@ -506,7 +545,7 @@ function runRollers(dt: number, p: Vector3 | null, hurt: Hurt): void {
 // ───────────────────────── burns ─────────────────────────
 type Burn = { e: Entity; glow: Entity; x: number; z: number; r: number; left: number; on: number; live: boolean; kind: string }
 const burns: Burn[] = []
-const BURN_GRACE = 0.25
+export const BURN_GRACE = 0.45
 
 function burnEmitter(e: Entity, r: number, cold = false) {
   emitter(e, {
@@ -656,7 +695,7 @@ type Ember = Stub & {
   px: number; py: number; pz: number; vx: number; vz: number; vy: number; roll: number; yaw: number; spin: Vector3; rest: number
 }
 const embers: Ember[] = []
-const EMBER_R = 2.4
+const EMBER_R = 2.1
 const STUB_S = 1.6 // how big the stub is drawn (a giant's cigar: about a player's height long)
 const STUB_R = 0.22 * STUB_S // its radius (it lies on its side)
 const COOL_T = 2.6 // a hot stub cools to grey over this, then crumbles away
@@ -1022,6 +1061,20 @@ function runThrow(dt: number): void {
 /** Make the pools before the fight needs them, so no effect shows up the first time with its pictures still loading
  *  (a fresh plane draws opaque black until its texture is in) */
 export function prewarmHazards(): void {
+  // (the pools are made before the client has said whether it is a phone; on a phone their rings are made again, lean)
+  onDevice(() => {
+    if (!Device.mobile) return
+    for (const w of waves) {
+      if (w.rf === RINGS_LEAN.front) continue
+      for (const e of [...w.segs, ...w.back]) engine.removeEntity(e)
+      w.rf = RINGS_LEAN.front
+      w.rb = RINGS_LEAN.back
+      w.segs = panels(w.rf)
+      w.back = panels(w.rb)
+      if (!w.live) for (const e of [...w.segs, ...w.back]) park(e)
+    }
+    console.log(`[fight] a phone: the shockwaves' rings rebuilt with ${RINGS_LEAN.front.n} + ${RINGS_LEAN.back.n} panels`)
+  })
   const far = Vector3.create(DESK.x, DESK.y + 30, DESK.z)
   for (let i = 0; i < 3; i++) spawnWave(DESK.x, DESK.z, 1, 999)
   for (let i = 0; i < 6; i++) spawnEmber(far, DESK.x, DESK.z, 999, 1, i === 5, 0)

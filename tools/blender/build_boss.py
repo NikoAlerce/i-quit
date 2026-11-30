@@ -18,7 +18,7 @@ VIEWS='pl=1.5,-7,1.7>0,5,3@18;...' the cameras, BARE=1 hides the props; TRACK (d
 prints frame by frame where the skull, mouth, hands and sleeves are in the fight pivot's metres (art-src/boss-track.json)."""
 import bpy, bmesh, math, os, random, sys
 import numpy as np
-from mathutils import Vector, Matrix, Quaternion
+from mathutils import Vector, Matrix, Quaternion, Euler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -327,6 +327,8 @@ for side, s in (('P', 1), ('N', -1)):  # a bone per eye, only to make its fire f
     if NEW_SKULL:  # the sculpt's orbits: 2 cm higher, a touch wider apart
         EYES[side] = Vector((s * 0.039, -0.0815, 1.741))
     bone('fire' + side, EYES[side], EYES[side] + Vector((0, 0, 0.1)), 'head')
+    for k_ in range(4):
+        bone(f'flm{side}{k_}', EYES[side], EYES[side] + Vector((0, 0, 0.05)), 'fire' + side)
 # the cigar he takes from the ashtray in his clip 'cigar' (hidden, scale 0, in every other clip)
 _hn = ad.edit_bones['handN']
 bone('cigar', _hn.tail.copy(), _hn.tail + (_hn.tail - _hn.head).normalized() * 0.08, 'handN')
@@ -1499,8 +1501,33 @@ def bake_lit():
             # the head: every recess near black, the brow, cheekbones and crown keeping their light
             ao = stage._up(bake_pass(o, res // 2, 'AO', set(), 96), 2)
             lit = lit * (0.05 + 0.95 * np.clip(ao, 0, 1) ** 2.6)
+            # where on the skull each texel of its picture lies (object space, scaled into 0..1 round the head),
+            # so its damage can be drawn in 3D and stay continuous across the layout's islands
+            mats = list(o.data.materials)
+            pm_ = bpy.data.materials.new('posmap')
+            pm_.use_nodes = True
+            ntm = pm_.node_tree
+            em = ntm.nodes.new('ShaderNodeEmission')
+            tcm = ntm.nodes.new('ShaderNodeTexCoord')
+            v1 = ntm.nodes.new('ShaderNodeVectorMath')
+            v1.operation = 'MULTIPLY_ADD'
+            v1.inputs[1].default_value = (2.0, 2.0, 2.0)
+            v1.inputs[2].default_value = (0.5, 0.5, 0.5 - 2.0 * 1.70)
+            ntm.links.new(tcm.outputs['Object'], v1.inputs[0])
+            ntm.links.new(v1.outputs[0], em.inputs['Color'])
+            ntm.links.new(em.outputs['Emission'], ntm.nodes['Material Output'].inputs['Surface'])
+            o.data.materials.clear()
+            o.data.materials.append(pm_)
+            pos = bake_pass(o, res, 'EMIT', set(), 1)
+            o.data.materials.clear()
+            for m_ in mats:
+                o.data.materials.append(m_)
+            SKULL_DMG['valid'] = np.abs(pos).sum(-1) > 1e-4
+            SKULL_DMG['P'] = (pos - np.array((0.5, 0.5, 0.5 - 2.0 * 1.70), dtype=np.float32)) / 2.0
         expo = {bones: float(os.environ.get('BONE_EXPOSURE', 0.55)), skull: float(os.environ.get('SKULL_EXPOSURE', 0.6))}.get(o, float(os.environ.get('BOSS_EXPOSURE', 1.0)))
         disp = stage.film(lit, expo)
+        if o is skull:
+            SKULL_DMG['disp'] = disp.copy()
         if os.environ.get('DUMP'):
             stage.write_image(os.path.join(os.environ['DUMP'], o.name + '-display.png'), disp)
         out = stage.for_explorer(disp)
@@ -1534,6 +1561,8 @@ def bake_lit():
 
 WAIST_Z = stage.WAIST
 weave_shell = None
+IDLE_LEN = int(os.environ.get('IDLE_LEN', 300))   # the fight idle: ten seconds
+SKULL_DMG = {}   # the skull's baked picture and the place of each of its texels: its damage states are drawn from it
 
 
 def make_weave_shell():
@@ -1690,7 +1719,9 @@ def make_pharynx():
     neck behind it never shows through the teeth."""
     bm_ = bmesh.new()
     xs = (-0.034, -0.026, -0.013, 0.0, 0.013, 0.026, 0.034)
-    zs = (1.572, 1.600, 1.622, 1.645, 1.668)   # the three lower rows ride on the jaw, the two upper on the head
+    # the three lower rows ride on the jaw, the two upper on the head; the lowest stays above the jaw's lower edge
+    # (it hung 2.4 cm below it, a black slab under his chin seen from below)
+    zs = (1.572, 1.600, 1.622, 1.645, 1.668) if os.environ.get('PHARYNX_OLD') else (1.607, 1.617, 1.629, 1.645, 1.668)
     # (a U seen from above: its back behind the tongue's root, its sides curving forward along the inside of the
     # jaw's branches, so no view through the open mouth reaches past it)
     yof = lambda x_: -0.010 + 0.008 * (min(abs(x_), 0.026) / 0.026) ** 2 - (0.030 if abs(x_) > 0.03 else 0.0)
@@ -1712,7 +1743,8 @@ def make_pharynx():
     b_.inputs['Base Color'].default_value = (0.0, 0.0, 0.0, 1)    # plain black: no light, no colour, no shine
     b_.inputs['Roughness'].default_value = 1.0
     b_.inputs['Specular IOR Level'].default_value = 0.0
-    m_.use_backface_culling = False
+    # seen only from the mouth (its faces look forward, out of the mouth): from below or behind it is not there
+    m_.use_backface_culling = not os.environ.get('PHARYNX_OLD')
     me_.materials.append(m_)
     gh_, gj_ = o_.vertex_groups.new(name='head'), o_.vertex_groups.new(name='jaw')
     for v in me_.vertices:
@@ -2057,6 +2089,213 @@ def make_eyeballs():
 
 eyeballs = make_eyeballs()
 
+
+def _smooth(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def make_eyefire():
+    """The fire of his eyes, in the model, so it is on his eyes in every frame of every clip and every blend: four
+    nodes the scene shows one at a time (src/office.ts, GltfNodeModifiers): 'eyefire0' a glowing ember with a halo on
+    each iris and a soft glow lighting each socket (always on while his fire burns), 'eyefire1' a tongue of flame as
+    tall as the socket, 'eyefire2' a flame half a skull high, 'eyefire3' a flame a skull high with two smaller tongues
+    beside it. Each flame starts in the socket above the eyeball, leaves through the top of the opening a margin in
+    front of the rim, and rises mostly up with a slight lean back over the forehead, never into the bone. It is built
+    as a star of three or four crossed cards round its own axis (volume from the front, three-quarter and profile),
+    widest just out of the socket and tapering to a point; each card shows its own frame of the painted fire
+    (fire-sheet.png) cut into a teardrop that fades to nothing before every edge, white-yellow at the root, orange,
+    deep red at the tips. The cards hang on four flame bones per eye that flicker (taller, shorter, side to side,
+    6-10 a second, every flame its own way: flame_wobble)."""
+    src = bpy.data.images.load(os.path.join(ROOT, 'assets', 'textures', 'fire-sheet.png'))
+    S_ = np.array(src.pixels[:], dtype=np.float32).reshape(src.size[1], src.size[0], 4)   # bottom row first
+    T = src.size[0] // 8
+    A = 256
+    atlas = np.zeros((4 * A, 4 * A, 4), dtype=np.float32)
+    frames = [(1, 0), (3, 1), (6, 2), (2, 3), (5, 4), (0, 5), (4, 6), (7, 7), (2, 0), (5, 1), (1, 2), (6, 3), (3, 5),
+              (7, 6)]
+    v_ = np.linspace(0.0, 1.0, A)[:, None]          # up the card (rows, bottom first)
+    u_ = np.linspace(0.0, 1.0, A)[None, :]          # across it
+    # the teardrop: widest a third of the way up, a point at the top, everything fading out before every edge
+    half = 0.42 * _smooth(-0.15, 0.30, v_) * (1.0 - _smooth(0.30, 1.0, v_)) ** 0.85 + 0.02
+    shape = _smooth(half + 0.02, half - 0.10, np.abs(u_ - 0.5))
+    shape = shape * _smooth(0.0, 0.10, v_) * _smooth(1.0, 0.80, v_) * _smooth(0.0, 0.12, u_) * _smooth(1.0, 0.88, u_)
+    for k_, (c_, r_) in enumerate(frames):
+        tile = S_[(7 - r_) * T:(8 - r_) * T, c_ * T:(c_ + 1) * T]
+        yy = np.clip((np.linspace(0.02, 0.86, A) * T).astype(int), 0, T - 1)
+        xx = np.clip((np.linspace(0.18, 0.82, A) * T).astype(int), 0, T - 1)
+        crop = tile[yy][:, xx].copy()
+        rgb, al = crop[..., :3], crop[..., 3:]
+        # white-yellow root, orange body, deep red wisps at the tip; brighter than the sheet (it reads as additive)
+        root = _smooth(0.45, 0.05, v_)[..., None]
+        tip = _smooth(0.45, 0.95, v_)[..., None]
+        rgb = rgb * 1.35
+        rgb = rgb * (1 - root * 0.5) + np.array((1.0, 0.95, 0.75)) * root * 0.5 * np.clip(al * 1.4, 0, 1)
+        rgb = rgb * (1 - tip) + rgb * np.array((0.95, 0.40, 0.18)) * tip
+        al = np.clip(al * 1.5, 0, 1) * shape[..., None]
+        ax, ay = k_ % 4, k_ // 4
+        atlas[ay * A:(ay + 1) * A, ax * A:(ax + 1) * A] = np.concatenate([np.clip(rgb, 0, 1), al], -1)
+    rr = np.hypot(*(np.mgrid[0:A, 0:A] - (A - 1) / 2)) / (A / 2)
+    em = np.zeros((A, A, 4), dtype=np.float32)        # the ember: a white-hot core, orange round it
+    core = np.clip(1 - rr / 0.35, 0, 1)
+    em[..., 0], em[..., 1], em[..., 2] = 1.0, 0.40 + 0.58 * core, 0.08 + 0.75 * core ** 2
+    em[..., 3] = np.clip(1 - rr, 0, 1) ** 1.4
+    atlas[3 * A:4 * A, 2 * A:3 * A] = em
+    gl = np.zeros((A, A, 4), dtype=np.float32)        # the halo / the socket's glow: soft orange, round
+    gl[..., 0], gl[..., 1], gl[..., 2] = 1.0, 0.45, 0.10
+    gl[..., 3] = np.exp(-(rr / 0.45) ** 2) * (rr < 1)
+    atlas[3 * A:4 * A, 3 * A:4 * A] = gl
+    bpy.data.images.remove(src)
+    img = image('eyefire-atlas', atlas)
+    if os.environ.get('EXPORT') and not os.environ.get('NOGLB'):
+        stage.write_image(os.path.join(ROOT, 'assets', 'textures', 'eyefire-atlas.png'), atlas[::-1].copy(), 'PNG')
+    mat = card_mat('EyeFire', img)
+
+    def tile_uv(k_, u, v):
+        ax, ay = k_ % 4, k_ // 4
+        return ((ax + 0.01 + 0.98 * u) / 4, (ay + 0.01 + 0.98 * v) / 4)
+
+    def flame_path(side, dx, H_, depth, half_w=0.010):
+        """the flame's axis: from the socket above the ball, out through the top of the opening (a margin in front
+        of its rim), then up, leaning back a little with the forehead and never nearer it than the margin"""
+        e_ = EYE_C[side]
+        x0 = e_.x + dx
+        S0 = e_ + Vector((dx * 0.5, 0.004, EYE_R[side] * 0.55))
+        # (out of the socket only as far as clears the rim, mostly upward: in profile the fire rises along the
+        # forehead instead of shooting forward; the margin measured across the card's whole width)
+        mg = 0.012 + depth
+        zr = e_.z + EYE_R[side] + 0.008
+        fr = bone_front(x0, half_w, zr - 0.006, zr + 0.006)
+        E0 = Vector((x0, (fr if fr is not None else e_.y - 0.02) - mg, zr + 0.014))
+        pts = [S0.lerp(E0, t) for t in (0.0, 0.35, 0.7, 1.0)]
+        L_ = (E0 - S0).length
+        y_, z_ = E0.y, E0.z
+        while L_ < H_:
+            z_ += 0.008
+            f_ = bone_front(x0, half_w, z_ - 0.005, z_ + 0.005)
+            y_new = y_ + 0.008 * 0.35
+            if f_ is not None:
+                y_new = min(y_new, f_ - mg)
+            p_ = Vector((x0, y_new, z_))
+            L_ += (p_ - pts[-1]).length
+            pts.append(p_)
+            y_ = y_new
+        return pts
+
+    def star(bm, uv, dl, groups, side, dx, H_, W_, k0, n_cards):
+        """a flame: n crossed cards round the axis of flame_path, each its own frame and its own flame bone"""
+        angs = ((0, 1.0), (35, 0.6), (-35, 0.6), (90, 0.35))[:n_cards]   # (shallow in depth: close to the bone)
+        depth = max(abs(math.sin(math.radians(a))) * w * W_ / 2 for a, w in angs)
+        pts = flame_path(side, dx, H_, depth, W_ / 2 + 0.004)
+        acc = [0.0]
+        for i in range(1, len(pts)):
+            acc.append(acc[-1] + (pts[i] - pts[i - 1]).length)
+        tot = acc[-1]
+        for c_i, (ang, wk) in enumerate(angs):
+            gname = f'flm{side}{(k0 + c_i) % 4}'
+            if gname not in groups:
+                groups.append(gname)
+            gi = groups.index(gname)
+            tile = (k0 * 3 + c_i * 5 + (side == 'N') * 7) % 14
+            prev = None
+            for i, p_ in enumerate(pts):
+                t_ = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+                lat = Vector((1, 0, 0))
+                lat = (lat - t_ * lat.dot(t_)).normalized()
+                dep = t_.cross(lat).normalized()
+                wv = (lat * math.cos(math.radians(ang)) + dep * math.sin(math.radians(ang))) * (W_ * wk / 2)
+                vv = acc[i] / tot
+                a_, b_ = bm.verts.new(p_ - wv), bm.verts.new(p_ + wv)
+                a_[dl][gi] = 1.0
+                b_[dl][gi] = 1.0
+                if prev:
+                    f = bm.faces.new((prev[0], prev[1], b_, a_))
+                    for l, t in zip(f.loops, ((0, prev[2]), (1, prev[2]), (1, vv), (0, vv))):
+                        l[uv].uv = tile_uv(tile, *t)
+                prev = (a_, b_, vv)
+
+    def quad(bm, uv, dl, groups, gname, centre, size, tile, rot=0):
+        if gname not in groups:
+            groups.append(gname)
+        gi = groups.index(gname)
+        Mx = Matrix.Translation(centre) @ Matrix.Rotation(math.radians(rot), 4, 'Y')
+        q = [bm.verts.new(Mx @ Vector(x)) for x in ((-size, 0, -size), (size, 0, -size), (size, 0, size), (-size, 0, size))]
+        f = bm.faces.new(q)
+        for l, t in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            l[uv].uv = tile_uv(tile, *t)
+        for v in q:
+            v[dl][gi] = 1.0
+
+    # (lateral offset, length, widest width, cards) of each flame per level; the main one on the eye, tongues beside
+    LEVEL_FLAMES = {1: ((0.0, 0.050, 0.026, 3),),
+                    2: ((0.0, 0.110, 0.042, 4), (0.012, 0.060, 0.022, 3)),
+                    3: ((0.0, 0.215, 0.060, 4), (0.014, 0.120, 0.034, 3), (-0.012, 0.100, 0.030, 3))}
+    objs = []
+    for lv in range(4):
+        bm = bmesh.new()
+        uv = bm.loops.layers.uv.new('UVMap')
+        dl = bm.verts.layers.deform.verify()
+        groups = []
+        for side, s_ in (('P', 1), ('N', -1)):
+            if lv == 0:
+                c0 = EYE_C[side] + Vector((0, -(EYE_R[side] + 0.0015), 0))
+                quad(bm, uv, dl, groups, 'eye' + side, c0, 0.0075, 14)                      # the ember on the iris
+                quad(bm, uv, dl, groups, 'eye' + side, c0 + Vector((0, -0.001, 0)), 0.018, 15)   # its halo
+                quad(bm, uv, dl, groups, 'fire' + side, EYE_C[side] + Vector((0, 0.002, 0.004)), 0.024, 15)  # the socket lit
+                continue
+            # the socket's opening on fire: a bright core round the ball, and tongues all round the rim (the upper part
+            # only at level 1, the upper half at 2, all round at 3), pouring out and curling up, in front of the bone
+            quad(bm, uv, dl, groups, 'fire' + side, EYE_C[side] + Vector((0, -(EYE_R[side] + 0.003), 0.002)),
+                 EYE_R[side] * (0.9 + 0.35 * lv), 15)
+            arc = {1: (55, 125, 3), 2: (10, 170, 7), 3: (-180, 180, 14)}[lv]
+            n_t = arc[2]
+            for t_i in range(n_t):
+                a_d = arc[0] + (arc[1] - arc[0]) * (t_i + 0.5) / n_t
+                a_r = math.radians(a_d)
+                rad = Vector((math.cos(a_r) * s_, 0, math.sin(a_r)))
+                base = EYE_C[side] + rad * (EYE_R[side] * 1.05) + Vector((0, -(EYE_R[side] + 0.006), 0))
+                d_ = (rad * 0.55 + Vector((0, 0, 1)) * (0.75 if math.sin(a_r) > -0.3 else 0.35)).normalized()
+                d_ = (d_ + Vector((0, -0.25, 0))).normalized()          # (and a little forward, clear of the rim)
+                Lt = (0.018 + 0.010 * lv) * (1.25 if math.sin(a_r) > 0.3 else 0.85)
+                side_v = d_.cross(Vector((0, -1, 0))).normalized() * (0.007 + 0.003 * lv)
+                gname = f'flm{side}{t_i % 4}'
+                if gname not in groups:
+                    groups.append(gname)
+                gi = groups.index(gname)
+                q = [bm.verts.new(base - side_v), bm.verts.new(base + side_v), bm.verts.new(base + side_v + d_ * Lt),
+                     bm.verts.new(base - side_v + d_ * Lt)]
+                f = bm.faces.new(q)
+                for l, t in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+                    l[uv].uv = tile_uv((t_i * 3 + lv) % 14, *t)
+                for v in q:
+                    v[dl][gi] = 1.0
+            for j_, (dx, H_, W_, n_) in enumerate(LEVEL_FLAMES[lv]):
+                star(bm, uv, dl, groups, side, s_ * dx, H_, W_, j_ * 2 + lv, n_)
+        me = bpy.data.meshes.new(f'eyefire{lv}')
+        bm.to_mesh(me)
+        bm.free()
+        o = bpy.data.objects.new(f'eyefire{lv}', me)
+        col.objects.link(o)
+        for gname in groups:
+            o.vertex_groups.new(name=gname)
+        me.materials.append(mat)
+        o.parent = rig
+        o.modifiers.new('rig', 'ARMATURE').object = rig
+        objs.append(o)
+        # the cards against the bone in sight (in front of the eye's middle), at rest
+        if lv:
+            vs_ = [v.co.copy() for v in me.vertices]
+            bt = BVHTree.FromPolygons(vs_, [list(p_.vertices) for p_ in me.polygons])
+            ov = bt.overlap(_sk_bvh)
+            seen = {a_ for a_, b_ in ov if sum((vs_[i] for i in me.polygons[a_].vertices), Vector()).y / 4 < EYE_C['P'].y - 0.004}
+            print('EYEFIRE', lv, len(me.polygons), 'cards;', len(seen), 'crossing the bone in sight')
+        else:
+            print('EYEFIRE', lv, len(me.polygons), 'cards')
+    return objs
+
+
+eyefire = make_eyefire()
+
 # ───────────────────────── motion: Mixamo clips onto his bones ─────────────────────────
 # A Mixamo FBX (its own skeleton, in a T pose) is read frame by frame and each of his bones is given the same turn in
 # the world that its Mixamo bone made from its rest. Their rests differ (Mixamo's arms are out, his hang in the sleeves),
@@ -2262,6 +2501,419 @@ def eye_gaze(clip, f):
             return eye_aim(per_eye={'P': (0.20 * t_, -1.0, 0.05 * t_), 'N': (-0.06 * t_, -1.0, 0.18 * t_)})
         return eye_aim(P0)
     return eye_aim(P0)
+
+
+def _vnoise(P, scale, seed=0):
+    """smooth value noise in 3D, 0..1 (numpy, any shape (..., 3))"""
+    q = P * scale
+    i0 = np.floor(q).astype(np.int64)
+    f = q - i0
+    f = f * f * (3 - 2 * f)
+
+    def h(ix, iy, iz):
+        n = (ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791) ^ (seed * 2654435761)
+        n = (n ^ (n >> 13)) * 1274126177
+        n = n ^ (n >> 16)
+        return (n & 0xFFFFFF).astype(np.float32) / float(0xFFFFFF)
+    out = 0.0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                wgt = (f[..., 0] if dx else 1 - f[..., 0]) * (f[..., 1] if dy else 1 - f[..., 1]) * (f[..., 2] if dz else 1 - f[..., 2])
+                out = out + wgt * h(i0[..., 0] + dx, i0[..., 1] + dy, i0[..., 2] + dz)
+    return out
+
+
+def _fbm(P, scale, seed=0, octaves=4):
+    a, t, w = 0.0, 0.0, 1.0
+    for k in range(octaves):
+        a = a + w * _vnoise(P, scale * (2 ** k), seed + k * 17)
+        t += w
+        w *= 0.5
+    return a / t
+
+
+def _clip_action(name):
+    for tr in rig.animation_data.nla_tracks:
+        if tr.name == name and tr.strips:
+            return tr.strips[0].action
+    return None
+
+
+def flame_wobble():
+    """every clip: each flame bone sways (a few degrees, about the card's width and depth) and flickers (its height,
+    and a little its width), every flame apart, keyed every second frame; periodic over the clip's length"""
+    for nm, ln in CLIPS:
+        act = _clip_action(nm)
+        if act is None:
+            continue
+        L = max(ln, 2)
+        # the fire bones' old flicker scaled them unevenly (x, y, z apart): under that, the flame bones' turns become a
+        # shear the Explorer cannot show (cards thrown off the eyes). Their scale is made even and mild: the same on all
+        # three axes, 0.8 to 1.25, never near zero; the flicker is the flame bones' own
+        for side in 'PN':
+            fcs = {fc.array_index: fc for fc in act.fcurves if fc.data_path == f'pose.bones["fire{side}"].scale'}
+            if len(fcs) == 3:
+                for kp_y in list(fcs[1].keyframe_points):
+                    f_ = kp_y.co.x
+                    u_ = min(1.25, max(0.8, kp_y.co.y))
+                    for i in (0, 1, 2):
+                        fcs[i].keyframe_points.insert(f_, u_, options={'REPLACE', 'FAST'})
+                for i in (0, 1, 2):
+                    for kp in fcs[i].keyframe_points:
+                        kp.co.y = min(1.25, max(0.8, kp.co.y))
+                    fcs[i].update()
+        for side in 'PN':
+            for k_ in range(4):
+                bn = f'flm{side}{k_}'
+                seed = (k_ + 1) * (3 if side == 'P' else 5)
+
+                def wave(f, comp):
+                    tot = 0.0
+                    for j, P in enumerate((3.3, 4.6, 7.9)):     # (9, 6.5 and 3.8 a second)
+                        n = max(1, round((L - 1) / P))
+                        tot += (0.5, 0.33, 0.22)[j] * math.sin(2 * math.pi * n * (f - 1) / (L - 1) + seed * (1.3 + comp) + j * 2.1)
+                    return tot
+                fr = list(range(1, L + 1))
+                rot = [act.fcurves.new(f'pose.bones["{bn}"].rotation_quaternion', index=i, action_group=bn) for i in range(4)]
+                sca = [act.fcurves.new(f'pose.bones["{bn}"].scale', index=i, action_group=bn) for i in range(3)]
+                for fc in rot + sca:
+                    fc.keyframe_points.add(len(fr))
+                for j, f in enumerate(fr):
+                    q = Euler((math.radians(6 * wave(f, 0.0)), math.radians(5 * wave(f, 1.0)), math.radians(10 * wave(f, 2.0)))).to_quaternion()
+                    u_ = 1 + 0.20 * wave(f, 4.0)
+                    sc = (u_, u_, u_)
+                    for i in range(4):
+                        rot[i].keyframe_points[j].co = (f, q[i])
+                    for i in range(3):
+                        sca[i].keyframe_points[j].co = (f, sc[i])
+                for fc in rot + sca:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = 'BEZIER'
+                        kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'
+                    fc.update()
+    print('FLAMES wobble keyed in', len(CLIPS), 'clips')
+
+
+def rest_match():
+    """One rest pose for every clip: the idle's first frame. The Mixamo clips (which begin and end on the dancer's
+    own standing pose) are eased into it over their first 10 frames and out of it over their last 10 (not the end of
+    'death', which ends dead); the hand-keyed clips are built from it. Then a table: how far each clip's first and
+    last frames are from it (the largest turn of any bone, the hands' and skull's moves, in the pivot's metres)."""
+    pb = rig.pose.bones
+    rig.animation_data.action = _clip_action('idle')
+    scene.frame_set(1)
+    bpy.context.view_layer.update()
+    REST = {b.name: b.rotation_quaternion.copy() for b in pb}
+    rest_w = {k: (pb[k].head.copy() if k != 'head' else pb[k].tail.copy()) for k in ('handP', 'handN', 'head')}
+    hand_keyed = {'idle', 'lean', 'breath', 'cigar', 'tantrum', 'poundP', 'poundN', 'scytheL', 'scytheR', 'deathSlump',
+                  'flick', 'swatMug', 'swatPen', 'smokeIdle'}
+    B = 10
+    for nm, ln in CLIPS:
+        if nm in hand_keyed:
+            continue
+        act = _clip_action(nm)
+        if act is None:
+            continue
+        rig.animation_data.action = act
+        groups = {}
+        for fc in act.fcurves:
+            if fc.data_path.endswith('rotation_quaternion') and fc.data_path.startswith('pose.bones["'):
+                bn = fc.data_path.split('"')[1]
+                groups.setdefault(bn, [None] * 4)[fc.array_index] = fc
+        spans = [(1, B, True)] + ([] if nm == 'death' else [(ln - B + 1, ln, False)])
+        for bn, fcs in groups.items():
+            if None in fcs or bn not in REST:
+                continue
+            for a_, b_, start in spans:
+                for f in range(max(1, a_), min(ln, b_) + 1):
+                    w = (f - 1) / (B - 1) if start else (ln - f) / (B - 1)
+                    w = w * w * (3 - 2 * w)
+                    q = Quaternion([fc.evaluate(f) for fc in fcs])
+                    r = REST[bn].copy()
+                    if r.dot(q) < 0:
+                        r.negate()
+                    q2 = r.slerp(q, w)
+                    for i, fc in enumerate(fcs):
+                        fc.keyframe_points.insert(f, q2[i], options={'REPLACE'})
+        print('REST eased', nm)
+    print('POSE TABLE: clip, length, start: max bone turn deg / hands, skull move (pivot m); end: same')
+    for nm, ln in CLIPS:
+        act = _clip_action(nm)
+        if act is None:
+            continue
+        rig.animation_data.action = act
+        row = []
+        for f in (1, ln):
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+            worst = 0.0
+            for bn in ORDER + ['jaw']:
+                q, r = pb[bn].rotation_quaternion, REST[bn]
+                worst = max(worst, math.degrees(2 * math.acos(min(1.0, abs(q.normalized().dot(r.normalized()))))))
+            mv = max((((pb[k].head if k != 'head' else pb[k].tail) - rest_w[k]).length * SIZE) for k in rest_w)
+            row.append(f'{worst:5.1f} deg {mv:5.2f} m')
+        print(f'POSE {nm:11s} {ln:4d}  start {row[0]}  end {row[1]}')
+    # the documented hand-offs: deathSlump starts from the tantrum's hold
+    for (na, fa), (nb, fb_) in ((('tantrum', 200), ('deathSlump', 1)),):
+        aa, ab = _clip_action(na), _clip_action(nb)
+        if aa is None or ab is None:
+            continue
+        poses = []
+        for act_, f_ in ((aa, fa), (ab, fb_)):
+            rig.animation_data.action = act_
+            scene.frame_set(f_)
+            bpy.context.view_layer.update()
+            poses.append(({bn: pb[bn].rotation_quaternion.copy() for bn in ORDER + ['jaw']},
+                          {k: (pb[k].head if k != 'head' else pb[k].tail).copy() for k in rest_w}))
+        worst = max(math.degrees(2 * math.acos(min(1.0, abs(poses[0][0][bn].normalized().dot(poses[1][0][bn].normalized())))))
+                    for bn in poses[0][0])
+        mv = max((poses[0][1][k] - poses[1][1][k]).length * SIZE for k in rest_w)
+        print(f'POSE hand-off {na}@{fa} -> {nb}@{fb_}: {worst:5.1f} deg {mv:5.2f} m')
+    rig.animation_data.action = None
+
+
+def skull_damage():
+    """His skull broken by the players' stomps, in three states drawn into its own baked picture (the 'bake' layout,
+    unchanged): d1 after three stomps, d2 after six, d3 after nine. The fractures are drawn on the skull in 3D, from
+    the point of the temple that is uppermost while he lies on the desk in the tantrum's hold (where they stomp):
+    radial cracks running out from it with branches, ring cracks round it, each a dark fissure with a light chipped
+    lip on one side and a thin shadow on the other, an ember deep in the widest; by d2 a piece of the temple gone, by
+    d3 a hole and a wedge of the vault missing (dark inside, an ember at the bottom), two front teeth broken; soot and
+    scorch round the orbits from his own fire."""
+    if 'disp' not in SKULL_DMG or 'P' not in SKULL_DMG:
+        return
+    from mathutils.bvhtree import BVHTree
+    from mathutils import kdtree
+    disp0, P, valid = SKULL_DMG['disp'], SKULL_DMG['P'], SKULL_DMG['valid']
+    me = skull.data
+    verts = np.array([v.co[:] for v in me.vertices], dtype=np.float64)
+    bvh = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [list(p_.vertices) for p_ in me.polygons])
+    # the blow's point: the skull's highest point while he lies in the tantrum's hold
+    hb = rig.pose.bones['head']
+    act0 = rig.animation_data.action
+    rig.animation_data.action = bpy.data.actions['tantrum']
+    scene.frame_set(150)
+    bpy.context.view_layer.update()
+    R_ = (hb.matrix @ hb.bone.matrix_local.inverted()).to_3x3()
+    up = np.array((R_.inverted() @ Vector((0, 0, 1))).normalized()[:])
+    # where the players stomp: the fight's point on top of his skull in the hold, (1.72, 3.65, -10.99) in the
+    # pivot's metres (src: the fight's stomp; x = his left); the skull's vertex nearest it in the hold, at rest
+    stomp = Vector((1.72 / 20.0, -10.99 / 20.0, 3.65 / 20.0 + 0.97))
+    dg_ = bpy.context.evaluated_depsgraph_get()
+    ev_ = skull.evaluated_get(dg_)
+    posed = np.array([v.co[:] for v in ev_.data.vertices])
+    vi_ = int(np.argmin(np.linalg.norm(posed - np.array(stomp[:]), axis=1)))
+    print('SKULL DAMAGE stomp point to the nearest vertex', round(float(np.linalg.norm(posed[vi_] - np.array(stomp[:]))), 4))
+    rig.animation_data.action = act0
+    scene.frame_set(1)
+    cranium = verts[verts[:, 2] > 1.70]
+    C = cranium.mean(0)
+    I = verts[vi_]
+    loc, nI, _, _ = bvh.find_nearest(Vector(I))
+    I, nI = np.array(loc[:]), np.array(nI[:])
+    print('SKULL DAMAGE blow at', I.round(4), '(his', 'left' if I[0] > 0 else 'right', 'side), up in the hold', up.round(2))
+    rng = np.random.default_rng(int(os.environ.get('CRACK_SEED', 11)))
+
+    def proj(p_):
+        l_, n_, _, _ = bvh.find_nearest(Vector(p_))
+        return np.array(l_[:]), np.array(n_[:])
+
+    def rot(d, n, a):
+        return d * math.cos(a) + np.cross(n, d) * math.sin(a) + n * np.dot(n, d) * (1 - math.cos(a))
+
+    t1 = np.cross(nI, (0, 0, 1.0))
+    if np.linalg.norm(t1) < 1e-3:
+        t1 = np.cross(nI, (1.0, 0, 0))
+    t1 /= np.linalg.norm(t1)
+    t2 = np.cross(nI, t1)
+    samples = []   # (point, s: the path's length from the blow, width, tangent, normal)
+
+    def add_path(pts, s0, w_at):
+        pts = np.array(pts)
+        seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+        sc = np.concatenate([[0], np.cumsum(seg)])
+        L = sc[-1] if sc[-1] > 0 else 1e-6
+        for k_ in range(len(pts) - 1):
+            a, b = pts[k_], pts[k_ + 1]
+            n_ = max(1, int(seg[k_] / 0.00012))
+            tg = (b - a) / max(seg[k_], 1e-9)
+            for j in range(n_):
+                q = a + (b - a) * (j / n_)
+                u = (sc[k_] + seg[k_] * j / n_)
+                samples.append((q, s0 + u, w_at(u / L), tg))
+
+    mains = []
+
+    def grow(p0, d0, length, w0, depth, s0, wiggle=0.30):
+        pts = [p0]
+        p_, d = p0.copy(), d0.copy()
+        step = 0.0025
+        for i in range(int(length / step)):
+            _, n_ = proj(p_)
+            d = d - n_ * np.dot(d, n_)
+            d /= max(np.linalg.norm(d), 1e-9)
+            d = rot(d, n_, rng.normal(0, wiggle))
+            q, _ = proj(p_ + d * step * (0.7 + 0.6 * rng.random()))
+            pts.append(q)
+            p_ = q
+            if depth < 2 and i > 2 and rng.random() < 0.10:
+                dd = rot(d, n_, (1 if rng.random() < 0.5 else -1) * rng.uniform(0.5, 1.0))
+                rest = length - i * step
+                grow(q.copy(), dd, rest * rng.uniform(0.25, 0.55), w0 * 0.55, depth + 1, s0 + i * step + 0.004)
+        add_path(pts, s0, lambda t, w0=w0: max(0.00022, w0 * (1 - t) ** 0.8))
+        return pts
+
+    NR = 7
+    for k_ in range(NR):
+        a = 2 * math.pi * (k_ + rng.uniform(-0.25, 0.25)) / NR
+        d0 = t1 * math.cos(a) + t2 * math.sin(a)
+        mains.append((a, grow(I.copy(), d0, rng.uniform(0.075, 0.125), 0.0015, 0, 0.0)))
+    # ring cracks: between neighbouring radial cracks, at three distances from the blow
+    mains.sort(key=lambda m_: m_[0])
+    for rho, w0 in ((0.011, 0.0011), (0.021, 0.0009), (0.034, 0.0007)):
+        for k_ in range(NR):
+            if rng.random() < 0.25:
+                continue
+            pa, pb = np.array(mains[k_][1]), np.array(mains[(k_ + 1) % NR][1])
+            ia = int(np.argmin(np.abs(np.linalg.norm(pa - I, axis=1) - rho)))
+            ib = int(np.argmin(np.abs(np.linalg.norm(pb - I, axis=1) - rho)))
+            A, B = pa[ia], pb[ib]
+            pts = []
+            for j in range(13):
+                t = j / 12
+                mid = A + (B - A) * t
+                dirr = mid - I
+                dirr /= max(np.linalg.norm(dirr), 1e-9)
+                q = I + dirr * rho * (1 + 0.10 * rng.normal()) if 0 < j < 12 else mid
+                q, _ = proj(q)
+                pts.append(q)
+            add_path(pts, rho + 0.004, lambda t, w0=w0: w0 * (0.6 + 0.4 * math.sin(math.pi * t)))
+    SP = np.array([q for q, _, _, _ in samples])
+    SS = np.array([s_ for _, s_, _, _ in samples])
+    SW = np.array([w_ for _, _, w_, _ in samples])
+    ST = np.array([t_ for _, _, _, t_ in samples])
+    kd = kdtree.KDTree(len(SP))
+    for i, q in enumerate(SP):
+        kd.insert(Vector(q), i)
+    kd.balance()
+    print('SKULL DAMAGE', len(samples), 'crack samples')
+    H, W = valid.shape
+    near = valid & (np.linalg.norm(P - I, axis=-1) < 0.14)
+    idx_t = np.flatnonzero(near.ravel())
+    Pf = P.reshape(-1, 3)[idx_t].astype(np.float64)
+    nn_i = np.empty(len(idx_t), dtype=np.int64)
+    nn_d = np.empty(len(idx_t), dtype=np.float64)
+    for j, q in enumerate(Pf):
+        co_, i_, d_ = kd.find(q)
+        nn_i[j] = i_
+        nn_d[j] = d_
+    # each texel: which side of its nearest crack it lies on (the lit lip on one side, a shadow on the other)
+    Q = SP[nn_i]
+    nrm = Pf - C
+    nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+    side = np.sign(np.einsum('ij,ij->i', Pf - Q, np.cross(ST[nn_i], nrm)))
+    Pall = P.reshape(-1, 3).astype(np.float64)
+    noise_chip = _fbm(Pf, 900.0, 3, 3)
+    rI = np.linalg.norm(Pall - I, axis=1)
+    # the angle round the blow, in the skull's tangent plane there (for the hole's and the wedge's ragged edges)
+    vI = Pall - I
+    th = np.arctan2(vI @ t2, vI @ t1)
+    ang_n = _fbm(np.stack([np.cos(th) * 3, np.sin(th) * 3, np.zeros_like(th)], -1), 1.7, 5, 4)
+    wedge_a0 = (mains[2][0] + mains[3][0]) / 2
+    main_ang = np.sort(np.mod(np.array([m_[0] for m_ in mains]), 2 * math.pi))
+    plate_rand = rng.uniform(0.82, 1.06, size=(NR, 5))
+    plate_rand[:, 0] = rng.uniform(0.65, 0.85, size=NR)            # the middle, driven in deepest
+    STATES = {1: dict(S=0.035, widen=1.0, hole=0.0, wedge=0.0, soot=0.30, teeth=0, ember=0.0),
+              2: dict(S=0.075, widen=1.25, hole=0.011, wedge=0.0, soot=0.50, teeth=1, ember=0.35),
+              3: dict(S=0.14, widen=1.55, hole=0.018, wedge=0.042, soot=0.80, teeth=2, ember=0.75)}
+    out_dir = os.path.join(ROOT, 'assets', 'textures') if ((os.environ.get('EXPORT') and not os.environ.get('NOGLB')) or os.environ.get('SKULLDMG_WRITE')) \
+        else os.path.join(ROOT, 'art-src', 'skull-dmg')
+    os.makedirs(out_dir, exist_ok=True)
+    SKULL_DMG['imgs'] = {}
+    bone_hi = np.array((0.86, 0.81, 0.70))
+    dark = np.array((0.030, 0.022, 0.018))
+    ember_c = np.array((1.0, 0.40, 0.09))
+    soot_c = np.array((0.035, 0.026, 0.020))
+    for k_, st in STATES.items():
+        img = disp0.reshape(-1, 3).astype(np.float64).copy()
+        # soot and scorch round the orbits (it climbs: stretched upward), under everything else
+        for sd_ in 'PN':
+            E = np.array(EYES[sd_][:]) + np.array((0, -0.004, 0.004))
+            dv = Pall - E
+            dz = np.where(dv[:, 2] > 0, dv[:, 2] * 0.55, dv[:, 2] * 1.4)
+            dd = np.sqrt(dv[:, 0] ** 2 + dv[:, 1] ** 2 * 0.8 + dz ** 2)
+            a = np.exp(-(dd / 0.027) ** 2) * st['soot'] * 1.5 * (0.55 + 0.9 * _fbm(Pall, 160.0, 9 + k_, 3))
+            a = np.clip(a, 0, 0.92) * valid.ravel()
+            img = img * (1 - a[:, None]) + soot_c * a[:, None]
+            if k_ == 3:
+                sc_ = np.exp(-(dd / 0.013) ** 2) * 0.35 * valid.ravel()
+                img = img + np.array((0.20, 0.07, 0.015)) * sc_[:, None]
+        # a bruise of crushed bone round the blow
+        bru = np.exp(-(rI / (0.010 + 0.006 * k_)) ** 2) * (0.25 + 0.08 * k_) * valid.ravel()
+        img = img * (1 - bru[:, None] * 0.6)
+        # the plates of the broken vault between the cracks, each knocked a little out of line: lit or shaded
+        # differently (the eye reads the mosaic as smashed bone, not lines on it)
+        sec = np.searchsorted(main_ang, np.mod(th, 2 * math.pi)) % NR
+        ring = np.searchsorted(np.array((0.011, 0.021, 0.034, 0.05)), rI * (0.85 + 0.3 * ang_n))
+        plate_k = plate_rand[sec, np.minimum(ring, 4)]
+        inside_k = valid.ravel() & (rI < min(st['S'] * 0.75, 0.05))
+        img = np.where(inside_k[:, None], img * plate_k[:, None], img)
+        # the cracks
+        sub = img[idx_t]
+        vis = SS[nn_i] < st['S']
+        w = SW[nn_i] * st['widen'] * np.clip((st['S'] - SS[nn_i]) / 0.012, 0.35, 1.0)
+        h = w / 2
+        d = nn_d
+        core = vis & (d < h)
+        lipw = 0.00030 + w * 0.45
+        lip = vis & (d >= h) & (d < h + lipw) & (side > 0) & (noise_chip > 0.38)
+        shad = vis & (d >= h) & (d < h + 0.00035) & (side <= 0)
+        halo = vis & (d < h + 0.0012)
+        sub = np.where(halo[:, None], sub * (0.78 + 0.22 * np.clip((d - h) / 0.0012, 0, 1))[:, None], sub)
+        sub = np.where(shad[:, None], sub * 0.35, sub)
+        sub = np.where(lip[:, None], np.clip(sub * 1.12 + bone_hi * 0.10, 0, 1), sub)   # the chipped lip catches light
+        glow = np.where(core & (w > 0.0011), (1 - d / np.maximum(h, 1e-9)) * st['ember'], 0.0)
+        sub = np.where(core[:, None], dark + ember_c * glow[:, None], sub)
+        img[idx_t] = sub
+        # pieces gone: the temple's piece (d2), a hole and a wedge of the vault (d3): dark inside, the broken edge
+        # of the bone's thickness bright round it, a hairline of shadow outside
+        if st['hole'] > 0:
+            Rh = st['hole'] * (0.75 + 0.55 * ang_n)
+            gone = rI < Rh
+            if st['wedge'] > 0:
+                dth = np.angle(np.exp(1j * (th - wedge_a0)))
+                Rw = st['wedge'] * (0.8 + 0.4 * ang_n)
+                gone = gone | ((np.abs(dth) < 0.42 * (0.8 + 0.4 * _fbm(Pall, 300.0, 21, 3))) & (rI < Rw))
+            gone = gone & valid.ravel()
+            # the edge: within 1.6 mm inside the border of the gone region (measured on the picture, near enough)
+            g2 = gone.reshape(H, W).astype(np.float32)
+            gb = stage._blur(g2[..., None], 2.2)[..., 0].ravel()
+            edge = gone & (gb < 0.85)
+            outer = (~gone) & (gb > 0.08) & valid.ravel()
+            inside = gone & ~edge
+            depth_n = _fbm(Pall, 220.0, 31, 4)
+            img = np.where(inside[:, None], dark * (0.6 + 0.8 * depth_n[:, None]) +
+                           ember_c * (st['ember'] * 0.55 * np.clip(depth_n - 0.45, 0, 1) * 2)[:, None], img)
+            lit_side = np.clip(0.55 + 0.45 * (Pall - C) @ up / 0.09, 0.3, 1.0)
+            img = np.where(edge[:, None], bone_hi * (0.55 + 0.45 * lit_side[:, None]), img)
+            img = np.where(outer[:, None], img * 0.45, img)
+        # broken front teeth: the lower part of an upper incisor gone (the mouth's dark behind it), then a second
+        if st['teeth']:
+            for tx0, tx1, ztop in ((0.0012, 0.0088, 1.6565), (-0.0165, -0.0095, 1.6545))[:st['teeth']]:
+                zt = ztop + 0.0025 * (_fbm(Pall, 700.0, 41, 2) - 0.5)
+                tooth = valid.ravel() & (Pall[:, 1] < -0.084) & (Pall[:, 2] > 1.643) & (Pall[:, 2] < zt) & \
+                    (Pall[:, 0] > tx0) & (Pall[:, 0] < tx1)
+                brk = valid.ravel() & (Pall[:, 1] < -0.084) & (np.abs(Pall[:, 2] - zt) < 0.0006) & \
+                    (Pall[:, 0] > tx0) & (Pall[:, 0] < tx1)
+                img = np.where(tooth[:, None], dark * 0.6, img)
+                img = np.where(brk[:, None], bone_hi * 0.85, img)
+        img = np.clip(img, 0, 1).reshape(H, W, 3).astype(np.float32)
+        out = stage.for_explorer(img)
+        path = os.path.join(out_dir, f'skull-d{k_}.jpg')
+        stage.write_image(path, out, 'JPEG', 88)
+        SKULL_DMG['imgs'][k_] = path
+        print('SKULL DAMAGE d%d' % k_, path, os.path.getsize(path), 'bytes')
 
 
 def villain_clips():
@@ -2658,7 +3310,227 @@ def villain_clips():
         CUR['clip'] = name
         return act
 
+    # where the skull must stay exactly where it was keyed (the players stomp on it, the cigar is at its teeth, the
+    # fire comes out of its mouth, it lies dead): the torso still breathes there, the neck and head make up for it
+    HEAD_PIN = {'lean': [(28, 42)], 'breath': [(40, 110)], 'tantrum': [(90, 258)], 'deathSlump': [(80, 9999)],
+                'cigar': [(70, 106)], 'flick': [(54, 72)], 'smokeIdle': [(28, 62), (288, 314)]}
+    LIFE_FADE = {'deathSlump': (84, 112)}    # he dies: the life fades out after he lands
+
+    def _pinned(name, f):
+        return any(a <= f <= b for a, b in HEAD_PIN.get(name, []))
+
+    def _wave(f, per, ph=0.0):
+        return math.sin(2 * math.pi * f / per + ph)
+
+    def _noise(f, seed):
+        # a smooth wandering signal, -1..1 (incommensurate sines)
+        return (0.55 * math.sin(f / 23.0 + seed * 1.7) + 0.30 * math.sin(f / 9.7 + seed * 3.1)
+                + 0.15 * math.sin(f / 4.3 + seed * 5.3))
+
+    def life_pass(name, act, length):
+        """breath in the spine and chest, a wandering head and neck with a lag behind the chest, the jaw, the
+        fingers: added on top of the clip, keyed every third frame and on every key it had. Both hands are put back
+        exactly where they were keyed (the arm takes up the breath), so every contact (desk, ashtray, mug, pen) is as
+        it was; where the skull matters it is put back too. The first and last 10 frames fade the life out, so the
+        clip starts and ends on its own keyed pose."""
+        rig.animation_data.action = act
+        keyf = set()
+        for fc in act.fcurves:
+            for kp in fc.keyframe_points:
+                keyf.add(int(round(kp.co.x)))
+        frames = sorted({f for f in keyf if 1 <= f <= length} | set(range(1, length + 1, 3)) | {length})
+        samp = {}
+        for f in frames:
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+            samp[f] = ({b.name: (b.rotation_quaternion.copy(), b.location.copy(), b.scale.copy()) for b in pbx},
+                       {sd: (pbx['hand' + sd].matrix.copy(), pbx['hand' + sd].head.copy(), pbx['forearm' + sd].head.copy(),
+                             pbx['upperarm' + sd].head.copy()) for sd in 'PN'},
+                       (pbx['neck'].tail.copy(), pbx['head'].matrix.copy()))
+        seed = sum(map(ord, name)) % 17
+        fade = LIFE_FADE.get(name)
+        dev = {'hand': 0.0, 'skull': 0.0}
+        def apply_life(f, w):
+            bones_, hands_, (neck_tail, head_m) = samp[f]
+            for bn, (q, l, sc) in bones_.items():
+                b = pbx[bn]
+                b.rotation_quaternion = q
+                b.location = l
+                b.scale = sc
+            bpy.context.view_layer.update()
+            if w <= 0:
+                return
+            br = _wave(f, 105)
+            pin = _pinned(name, f)
+            if not pin:
+                turn_('spine', 'X', 0.5 * w * _wave(f - 6, 105))
+                turn_('chest', 'X', 1.3 * w * br)                   # the breath, in the ribs and shoulders
+                turn_('chest', 'Z', 0.6 * w * _noise(f, seed + 1))
+            else:
+                # the breath with the top of the chest held where it was (so the neck and the skull stay put): the
+                # ribcage swells forward between the spine's base and the neck's
+                S_, E0, T_ = pbx['spine'].head.copy(), pbx['chest'].head.copy(), pbx['chest'].tail.copy()
+                d_ = Vector((0.0, -0.006, 0.002)) * (w * br)
+                E1 = S_ + (E0 + d_ - S_).normalized() * (E0 - S_).length
+                aim_('spine', E1 - S_)
+                aim_('chest', T_ - pbx['chest'].head)
+            if not pin:                                             # the head wanders, a beat behind the chest
+                turn_('neck', 'X', 0.8 * w * _noise(f, seed + 2) - 0.5 * w * _wave(f - 10, 105))
+                turn_('head', 'X', 1.2 * w * _noise(f, seed + 3))
+                turn_('head', 'Z', 1.6 * w * _noise(f, seed + 4))
+                turn_('head', 'Y', 0.8 * w * _noise(f, seed + 5))
+            else:                                                   # the skull put back where it was keyed
+                aim_('neck', neck_tail - pbx['neck'].head)
+                pbx['head'].matrix = Matrix.Translation(pbx['head'].head) @ head_m.to_3x3().to_4x4()
+                bpy.context.view_layer.update()
+            # the jaw: a little working, never closing past its keyed bite
+            jq = pbx['jaw'].rotation_quaternion.copy()
+            pbx['jaw'].rotation_quaternion = jq @ Quaternion((1, 0, 0), math.radians(JAW_SIGN * 0.9 * w * (1 + _noise(f, seed + 6))))
+            # the hands back exactly where they were keyed (the arm takes up the breath)
+            for sd in 'PN':
+                hm, wrist, elbow, shoulder = hands_[sd]
+                pole = elbow - (shoulder + wrist) / 2
+                reach(sd, wrist, pole, (hm.to_3x3() @ Vector((0, 1, 0))))
+                pbx['hand' + sd].matrix = Matrix.Translation(pbx['hand' + sd].head) @ hm.to_3x3().to_4x4()
+                bpy.context.view_layer.update()
+            # the fingers: a slow working of the fingers (not those holding the cigar, nor those flicking the pen)
+            for sd in 'PN':
+                if sd == 'N' and bones_['cigar'][2][0] > 0.5:
+                    continue
+                if name == 'swatPen' and sd == 'P' and 12 <= f <= 48:
+                    continue
+                for k_, fn in enumerate(FINGER[sd]):
+                    nm0 = FINGER[sd][fn][0]
+                    q0 = pbx[nm0].rotation_quaternion.copy()
+                    pbx[nm0].rotation_quaternion = q0 @ Quaternion((1, 0, 0), math.radians(4.0 * w * _noise(f, seed + 7 + k_ * 3 + (sd == 'N'))))
+            bpy.context.view_layer.update()
+
+        tol = 0.0004   # 0.8 cm of the pivot: the hands and the pinned skull may not move more than that
+        cut = 0
+        for f in frames:
+            bones_, hands_, (neck_tail, head_m) = samp[f]
+            w0 = _ease((f - 1) / 10.0) * _ease((length - f) / 10.0)
+            if fade:
+                w0 *= 1.0 - 0.85 * _ease((f - fade[0]) / (fade[1] - fade[0]))
+            for k_s in (1.0, 0.5, 0.25, 0.0):   # less life where an arm cannot take it up (stretched out)
+                apply_life(f, w0 * k_s)
+                dh = max((pbx['hand' + sd].head - hands_[sd][1]).length for sd in 'PN')
+                ds = (pbx['head'].matrix.translation - head_m.translation).length if _pinned(name, f) else 0.0
+                if (dh <= tol and ds <= tol) or k_s == 0.0:
+                    break
+            cut += k_s < 1.0
+            dev['hand'] = max(dev['hand'], dh)
+            dev['skull'] = max(dev['skull'], ds)
+            CUR['fset'] = {'P', 'N'}
+            key_all(f)
+        print('LIFE', name, len(frames), 'frames keyed (%d with less life); hands off their keyed place by at most %.3f, '
+              'the pinned skull by %.3f (pivot metres)' % (cut, dev['hand'] * SIZE, dev['skull'] * SIZE))
+
+    # the hold read as a neck bent down to the skull on the desk, not a head come off the body: the chest and spine
+    # bend forward over it (the collar's opening turned down behind the skull), the skull, the hands and every timing
+    # as they were. (name: (ramp in from, full at, full to, out at), the chest's extra bend in degrees)
+    BEND_K = float(os.environ.get('BEND_K', 1.0))
+    BEND = {} if os.environ.get('NO_BEND') else {'tantrum': ((88, 100, 250, 258), 0.0), 'deathSlump': ((-20, 0, 30, 42), 0.0)}
+
+    def bend_to_head(name, act, length):
+        (ra, rb, rc, rd), deg = BEND[name]
+        rig.animation_data.action = act
+        keyf = set()
+        for fc in act.fcurves:
+            for kp in fc.keyframe_points:
+                keyf.add(int(round(kp.co.x)))
+        frames = sorted({f for f in keyf if max(1, ra) <= f <= min(length, rd)} | set(range(max(1, ra), min(length, rd) + 1, 2)))
+        samp = {}
+        for f in frames:
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+            samp[f] = ({b.name: (b.rotation_quaternion.copy(), b.location.copy(), b.scale.copy()) for b in pbx},
+                       {sd: (pbx['hand' + sd].matrix.copy(), pbx['hand' + sd].head.copy(), pbx['forearm' + sd].head.copy(),
+                             pbx['upperarm' + sd].head.copy()) for sd in 'PN'},
+                       (pbx['head'].head.copy(), pbx['head'].matrix.copy()))
+        Ln = pbx['neck'].length
+        worst = 0.0
+        for f in frames:
+            bones_, hands_, (H, head_m) = samp[f]
+            w = _env(f, ra, rb, rc, rd) if ra > 0 else (1.0 if f <= rc else 1.0 - _ease((f - rc) / (rd - rc)))
+
+            def pose(beta, alpha):
+                for bn, (q, l, sc) in bones_.items():
+                    b = pbx[bn]
+                    b.rotation_quaternion = q
+                    b.location = l
+                    b.scale = sc
+                bpy.context.view_layer.update()
+                turn_('spine', 'X', beta)
+                turn_('chest', 'X', alpha)
+                return (pbx['chest'].tail - H).length - Ln
+
+            pose(0.0, 0.0)
+            if w < 1.0:          # (the ramps in and out are left to the curves between the keyed frames)
+                CUR['fset'] = {'P', 'N'}
+                if f in (frames[0], frames[-1]) or f <= max(1, ra) or f >= rd:
+                    key_all(f)
+                continue
+            # the chest turned to run on into the neck, straight toward the skull's base: the spine takes the bend
+            S_, H_ = pbx['spine'].head.copy(), H
+            Ls, Lc = pbx['spine'].length, pbx['chest'].length
+            R_ = Lc + Ln
+            T0 = pbx['chest'].tail.copy()
+            d0 = (H_ - T0).normalized()
+            P0 = H_ - d0 * R_
+            dd = (H_ - S_).length
+            if abs(Ls - R_) < dd < Ls + R_:
+                u_ = (H_ - S_) / dd
+                a_ = (Ls * Ls - R_ * R_ + dd * dd) / (2 * dd)
+                C_ = S_ + u_ * a_
+                r_ = math.sqrt(max(Ls * Ls - a_ * a_, 0.0))
+                v_ = P0 - C_
+                v_ = v_ - u_ * v_.dot(u_)
+                v_ = v_.normalized() if v_.length > 1e-9 else u_.orthogonal().normalized()
+                P_ = C_ + v_ * r_
+                # part of the way there (all the way, the shoulders crowd the skull and the arms cannot keep their
+                # hands where they lie): the chest's base on the spine's sphere, its top a neck's length off the skull
+                E0 = pbx['chest'].head.copy()
+                e0, e1 = (E0 - S_).normalized(), (P_ - S_).normalized()
+                P_ = S_ + e0.slerp(e1, BEND_K) * Ls
+                dq = (H_ - P_).length
+                if BEND_K >= 0.999:                  # all the way: the chest runs straight on into the neck
+                    aim_('spine', P_ - S_)
+                    aim_('chest', H_ - pbx['chest'].head)
+                elif abs(Lc - Ln) < dq < Lc + Ln:
+                    uq = (H_ - P_) / dq
+                    aq = (Lc * Lc - Ln * Ln + dq * dq) / (2 * dq)
+                    Cq = P_ + uq * aq
+                    rq = math.sqrt(max(Lc * Lc - aq * aq, 0.0))
+                    vq = T0 - Cq
+                    vq = vq - uq * vq.dot(uq)
+                    vq = vq.normalized() if vq.length > 1e-9 else uq.orthogonal().normalized()
+                    Tq = Cq + vq * rq
+                    aim_('spine', P_ - S_)
+                    aim_('chest', Tq - pbx['chest'].head)
+            aim_('neck', H - pbx['neck'].head)
+            pbx['head'].matrix = Matrix.Translation(pbx['head'].head) @ head_m.to_3x3().to_4x4()
+            bpy.context.view_layer.update()
+            for sd in 'PN':
+                hm, wrist, elbow, shoulder = hands_[sd]
+                reach(sd, wrist, elbow - (shoulder + wrist) / 2, (hm.to_3x3() @ Vector((0, 1, 0))))
+                pbx['hand' + sd].matrix = Matrix.Translation(pbx['hand' + sd].head) @ hm.to_3x3().to_4x4()
+                bpy.context.view_layer.update()
+            dfr = max((pbx['hand' + sd].head - hands_[sd][1]).length for sd in 'PN')
+            if dfr > 0.002 and os.environ.get('BEND_DEBUG'):
+                print('BENDDBG', name, f, round(dfr * SIZE, 3))
+            worst = max(worst, (pbx['head'].matrix.translation - head_m.translation).length, dfr)
+            for sd in 'PN':                 # (the fire rises toward the world's up, not along the desk)
+                aim_('fire' + sd, (0, 0, 1))
+            CUR['fset'] = {'P', 'N'}
+            key_all(f)
+        print('BEND', name, len(frames), 'frames; skull and hands off their keyed places by at most %.3f (pivot metres)' % (worst * SIZE))
+
     def finish(name, act, length):
+        if name in BEND:
+            bend_to_head(name, act, length)
+        if not os.environ.get('NO_LIFE'):
+            life_pass(name, act, length)
         for fc in act.fcurves:   # the hand swaps (open / fist) are instant
             if fc.data_path.startswith(('pose.bones["fist', 'pose.bones["open')) and fc.data_path.endswith('scale'):
                 for kp in fc.keyframe_points:
@@ -2809,25 +3681,81 @@ def villain_clips():
 
     DESK_TOP = 0.97
 
-    # ── idle (replaces the Mixamo idle under the same name and length): menace at rest ──
-    idle_len = dict(CLIPS).get('idle', 55)
+    # ── idle (replaces the Mixamo idle under the same name): menace at rest, ten seconds so it does not read as a
+    #    loop. He breathes (three breaths), his weight shifts, his head turns slowly over the desk while his eyes
+    #    dart; now and then he drums the fingers of his left hand on the desk (40-110), cracks his neck to one side
+    #    and the other (140-190), and straightens his tie with his right hand (215-272). Frame 300 = frame 1. ──
+    idle_len = IDLE_LEN
+
+    def _ease(x):
+        x = min(1.0, max(0.0, x))
+        return x * x * (3 - 2 * x)
+
+    def _env(f, a, b, c, d):
+        """0 before a, up to 1 at b, 1 to c, down to 0 at d (eased)"""
+        if f <= a or f >= d:
+            return 0.0
+        if f < b:
+            return _ease((f - a) / (b - a))
+        if f <= c:
+            return 1.0
+        return 1.0 - _ease((f - c) / (d - c))
+
+    def _keys(f, pts):
+        """eased piecewise curve through (frame, value) points"""
+        if f <= pts[0][0]:
+            return pts[0][1]
+        for (fa, va), (fb, vb) in zip(pts, pts[1:]):
+            if f <= fb:
+                return va + (vb - va) * _ease((f - fa) / (fb - fa))
+        return pts[-1][1]
 
     def idle_pose(t):
         reset()
         hide_cigar()
+        f = 1 + t * (idle_len - 1)
         ph = 2 * math.pi * t
-        turn_('spine', 'X', -3 + 1.0 * math.sin(ph))
-        turn_('chest', 'X', -5 + 1.6 * math.sin(ph))             # chest up; the breath
-        turn_('neck', 'X', 6)
-        turn_('head', 'X', 12 + 2.0 * math.sin(2 * ph + 0.6))    # head down, glaring at you
-        turn_('head', 'Z', 5 * math.sin(ph))                     # a slow look from side to side
+        b = math.sin(3 * ph)                                      # three breaths in the loop
+        turn_('spine', 'X', -3 + 0.8 * b)
+        turn_('spine', 'Z', 1.6 * math.sin(ph))                   # his weight shifting, side to side
+        turn_('chest', 'X', -5 + 1.6 * math.sin(3 * ph + 0.0))    # chest up; the breath
+        turn_('chest', 'Z', -1.0 * math.sin(ph) + 0.6 * math.sin(2 * ph))
+        turn_('neck', 'X', 6 + 0.8 * math.sin(3 * ph))
+        roll = _keys(f, [(140, 0), (158, 13), (161, 17), (168, 3), (174, -11), (176, -15), (190, 0)])   # neck crack
+        tie = _env(f, 215, 233, 256, 272)
+        turn_('head', 'X', 12 + 2.5 * math.sin(2 * ph) + 1.2 * math.sin(5 * ph) - 7 * tie)   # head down, glaring
+        turn_('head', 'Z', 6 * math.sin(ph) + 2.0 * math.sin(4 * ph) + 5 * tie)            # a slow look over the desk
+        turn_('head', 'Y', roll + 1.0 * math.sin(3 * ph))
+        lift = 0.004 + 0.003 * (1 + math.sin(3 * ph))
+        drum = _env(f, 40, 48, 102, 110)
+        if drum:
+            ex = {}
+            for k_, fn in enumerate(('pinky', 'ring', 'middle', 'index')):   # pinky to index, over and over
+                phs = (f - 40 - 3 * k_) % 14
+                up_ = -22 * math.sin(math.pi * phs / 6) if phs < 6 else 6 * math.sin(math.pi * (phs - 6) / 8)
+                ex[fn] = (up_ * drum, 0.3 * up_ * drum, 0)
+            fingers('P', 'relaxed', ex)
+        else:
+            fingers('P', 'relaxed', {'index': (3 * math.sin(4 * ph), 0, 0), 'middle': (2 * math.sin(4 * ph + 1), 0, 0)})
+        fingers('N', 'pick' if tie > 0.6 else 'relaxed', None if tie > 0.6 else
+                {'ring': (3 * math.sin(3 * ph + 2), 0, 0), 'pinky': (3 * math.sin(3 * ph + 2.5), 0, 0)})
         for sd, sx in (('P', 1), ('N', -1)):
-            fist_to(sd, (sx * (0.27 + 0.01 * math.sin(ph + sx)), -0.235), (sx * 0.9, 0.55, -0.35), (sx * 0.08, -0.9, -0.45),
-                    0.004 + 0.003 * (1 + math.sin(ph)))   # elbows out: broad; the fingers just over the desk
-        jaw(2 + 1.5 * math.sin(ph * 2))
+            fist_to(sd, (sx * (0.27 + 0.01 * math.sin(ph + sx) - 0.01 * math.sin(sx) + 0.01 * math.sin(sx)), -0.235),
+                    (sx * 0.9, 0.55, -0.35), (sx * 0.08, -0.9, -0.45), lift)   # elbows out: broad
+        if tie > 0:
+            # the right hand up to the knot of his tie, a tug or two, and back down to the desk
+            desk_w = pbx['handN'].head.copy()
+            knot = pbx['neck'].head + Vector((0.0, -0.085, -0.035))
+            tug = 0.012 * math.sin(2 * math.pi * (f - 236) / 7) * _env(f, 234, 238, 248, 252)
+            to_w = knot + Vector((-0.035 + tug, -0.045, -0.075 - 0.01 * _env(f, 240, 244, 246, 250)))
+            k_ = _ease(tie)
+            w_ = desk_w.lerp(to_w, k_) + Vector((0, -0.04, 0.05)) * math.sin(math.pi * k_)
+            reach('N', w_, (-1.0, 0.3, -0.5), Vector((0.05, -0.35, -0.25)).lerp(Vector((0.35, 0.2, 1.0)), k_))
+        jaw(1.2 * (1 - math.cos(4 * ph)) + 3 * _env(f, 158, 160, 161, 164) + 3 * _env(f, 174, 175, 176, 179))
     act_idle = bpy.data.actions.new('idle-keyed')
     rig.animation_data.action = act_idle
-    for f in range(1, idle_len + 1, 3):
+    CUR['clip'] = 'idle'
+    for f in range(1, idle_len + 1, 2):
         idle_pose((f - 1) / (idle_len - 1))
         key_all(f)
     idle_pose(1.0)
@@ -2836,7 +3764,9 @@ def villain_clips():
     flicker(idle_len)
     for tr in rig.animation_data.nla_tracks:
         if tr.name == 'idle':
-            tr.strips[0].action = act_idle
+            for st_ in list(tr.strips):
+                tr.strips.remove(st_)
+            tr.strips.new('idle', 1, act_idle)
     old = bpy.data.actions.get('idle')
     if old:
         bpy.data.actions.remove(old)
@@ -2844,6 +3774,9 @@ def villain_clips():
     rig.animation_data.action = None
     idle_pose(0)
     base.update({b.name: b.rotation_quaternion.copy() for b in pbx})
+    for i_, (nm_, ln_) in enumerate(CLIPS):
+        if nm_ == 'idle':
+            CLIPS[i_] = ('idle', idle_len)
     print(f'CLIP idle: {idle_len} frames (hand-keyed, replaces the Mixamo idle)')
 
     # ── lean: anger, both hands slam flat on the desk, the skull thrust far out at you, a laugh, back upright ──
@@ -3459,8 +4392,7 @@ def villain_clips():
         jaw(jaw_deg)
 
     AWAY = (Vector((-0.30, -0.22, 1.25)), Vector((0.25, -0.55, 0.80)))
-    cigar_body()
-    hide_cigar()
+    lean_pose(0, 0)                           # from the shared rest pose (the idle's first frame)
     key_all(1)
     cigar_body(-6, 6, lean=TAKE_LEAN)
     take_pose('N', 'open', 0.05)                                          # reaches to the ashtray, the hand opening
@@ -3500,8 +4432,7 @@ def villain_clips():
     cigar_body(-6, 6, lean=TAKE_LEAN)
     take_pose('N', 'open', 0.03)
     key_all(186)
-    cigar_body()
-    hide_cigar()
+    lean_pose(0, 0)                           # back to the shared rest pose
     key_all(L)
     flicker(L, lambda f: 1.45 if 74 < f < 106 else 1.0)                   # the eyes flare as he draws
     cigar_body(2, 12, 16)
@@ -4037,6 +4968,9 @@ if CLIP:
 
     if not os.environ.get('NO_VILLAIN'):
         CLIPS.extend(villain_clips())
+    skull_damage()
+    rest_match()
+    flame_wobble()
     def sleeve_rings():
         """for each sleeve, the cloth's vertices in a band round the middle of the upper arm and of the forearm (only
         vertices that follow that arm almost entirely)"""
@@ -4209,7 +5143,8 @@ if os.environ.get('EXPORT') and not os.environ.get('NOGLB'):   # (NOGLB=1: bake,
         b_.scale = (1, 1, 1)
         b_.location = (0, 0, 0)
     bpy.ops.object.select_all(action='DESELECT')
-    for o in (rig, suit, bones, eyeballs, cigar_held, skull, collar_back, cuffs, pharynx, *([weave_shell] if weave_shell else [])):
+    for o in (rig, suit, bones, eyeballs, cigar_held, skull, collar_back, cuffs, pharynx,
+              *([weave_shell] if weave_shell else [])):
         o.select_set(True)
     bpy.context.view_layer.objects.active = rig
     out_glb = os.path.join(ROOT, 'assets', 'models', 'boss.glb')
@@ -4219,6 +5154,22 @@ if os.environ.get('EXPORT') and not os.environ.get('NOGLB'):   # (NOGLB=1: bake,
                               export_jpeg_quality=92)
     stage.jpeg(out_glb)
     print('EXPORTED', out_glb, os.path.getsize(out_glb))
+    # the fire of his eyes, one file a level (the scene shows one at a time and plays the same clip on it as on him)
+    keep = {'root', 'spine', 'chest', 'neck', 'head', 'eyeP', 'eyeN', 'fireP', 'fireN'} | {f'flm{sd}{k}' for sd in 'PN' for k in range(4)}
+    for act_ in bpy.data.actions:
+        for fc in list(act_.fcurves):
+            if fc.data_path.startswith('pose.bones["') and fc.data_path.split('"')[1] not in keep:
+                act_.fcurves.remove(fc)
+    for lv_, o_ in enumerate(eyefire):
+        bpy.ops.object.select_all(action='DESELECT')
+        rig.select_set(True)
+        o_.select_set(True)
+        bpy.context.view_layer.objects.active = rig
+        out_f = os.path.join(ROOT, 'assets', 'models', f'boss-fire-{lv_}.glb')
+        bpy.ops.export_scene.gltf(filepath=out_f, export_format='GLB', use_selection=True, export_yup=True,
+                                  export_animations=True, export_animation_mode='NLA_TRACKS', export_force_sampling=True,
+                                  export_optimize_animation_size=True, export_skins=True, export_image_format='AUTO')
+        print('EXPORTED', out_f, os.path.getsize(out_f))
     raise SystemExit
 
 DESK_Z = 0.97  # where the desk's top cuts him, in his own metres
@@ -4503,6 +5454,45 @@ if CLIP:  # a strip of moments of the clip, to judge the motion
         for o in scene.objects:
             if o.type == 'MESH' and (o.name.startswith(('sheet', 'computer', 'desk-', 'lamp', 'mug', 'binder', 'pen-'))):
                 o.hide_render = True
+    if os.environ.get('SKULLDMG_VIEWS') and SKULL_DMG.get('imgs'):
+        rig.animation_data.action = bpy.data.actions['idle']
+        scene.frame_set(1)
+        bpy.context.view_layer.update()
+        dg_ = bpy.context.evaluated_depsgraph_get()
+        ev_ = skull.evaluated_get(dg_)
+        hc = np.array([(ev_.matrix_world @ v.co)[:] for v in ev_.data.vertices]).mean(0)
+        hc = Vector(hc) + Vector((0, 0, 0.4))
+        tex_ = next(n for n in skull.data.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and n.name != 'BAKE')
+        img0 = tex_.image
+        print('SKULLDMG material', skull.data.materials[0].name, 'image', img0.name)
+        for fl in flame_objs.values():
+            fl.hide_render = True
+        for k_ in range(4):
+            tex_.image = img0 if k_ == 0 else bpy.data.images.load(SKULL_DMG['imgs'][k_])
+            if k_:
+                tex_.image.colorspace_settings.name = img0.colorspace_settings.name
+            for vn, loc_, lens_ in (('front', hc + Vector((0, -14.0, 1.0)), 60), ('three', hc + Vector((-10.0, -10.0, 2.5)), 60),
+                                    ('low', Vector((-1.5, -5.0, 1.7)), 55)):
+                co.location = loc_
+                co.rotation_euler = (hc - loc_).to_track_quat('-Z', 'Y').to_euler()
+                cam.lens = lens_
+                scene.render.filepath = os.path.join(OUT, 'clip', f'skull-d{k_}-{vn}.png')
+                bpy.ops.render.render(write_still=True)
+        rig.animation_data.action = bpy.data.actions['tantrum']
+        scene.frame_set(150)
+        bpy.context.view_layer.update()
+        dg_ = bpy.context.evaluated_depsgraph_get()
+        ev_ = skull.evaluated_get(dg_)
+        hc2 = Vector(np.array([(ev_.matrix_world @ v.co)[:] for v in ev_.data.vertices]).mean(0))
+        for k_ in (0, 3):
+            tex_.image = img0 if k_ == 0 else bpy.data.images.load(SKULL_DMG['imgs'][k_])
+            for vn, loc_ in (('hold', hc2 + Vector((0.0, -16.0, 5.0))), ('holdtop', hc2 + Vector((0.0, -2.0, 16.0)))):
+                co.location = loc_
+                co.rotation_euler = (hc2 - loc_).to_track_quat('-Z', 'Y').to_euler()
+                cam.lens = 50
+                scene.render.filepath = os.path.join(OUT, 'clip', f'skull-d{k_}-{vn}.png')
+                bpy.ops.render.render(write_still=True)
+        tex_.image = img0
     if os.environ.get('SETPROPS'):   # the real ashtray, cigar, mug and pen of the scene (assets/models/set-*.glb)
         for part_ in os.environ['SETPROPS'].split(','):
             _b4 = set(bpy.data.objects)
@@ -4562,6 +5552,37 @@ if CLIP:  # a strip of moments of the clip, to judge the motion
                 scene.frame_set(fr)
                 tag = f"{vn}-f{fr:03d}" if picks.get(nm) else f"{vn + '-' if vn else ''}{i:02d}"
                 scene.render.filepath = os.path.join(OUT, 'clip', f"{nm}-{tag}.png")
+                bpy.ops.render.render(write_still=True)
+    # HEADCAMS='breath:75;tantrum:150' the head from below in front, below at three-quarter, in profile, and from the
+    # players' place on the desk (TAG names the set: before / after)
+    for hc_ in os.environ.get('HEADCAMS', '').split(';'):
+        if ':' not in hc_:
+            continue
+        nm, fr = hc_.split(':')
+        rig.animation_data.action = bpy.data.actions[nm]
+        scene.frame_set(int(fr))
+        bpy.context.view_layer.update()
+        dg_ = bpy.context.evaluated_depsgraph_get()
+        ev_ = skull.evaluated_get(dg_)
+        c_ = Vector(np.array([(ev_.matrix_world @ v.co)[:] for v in ev_.data.vertices]).mean(0))
+        for fl in flame_objs.values():
+            fl.hide_render = True
+        lying = nm in ('tantrum', 'deathSlump')     # (on the desk: seen from the desk's level and from above)
+        for vn, loc_, lens_ in ((('front', c_ + Vector((0.0, -10.0, 1.2)), 50), ('three', c_ + Vector((-7.0, -7.0, 2.5)), 50),
+                                 ('above', c_ + Vector((0.0, -4.0, 9.0)), 50)) if lying else
+                                (('lowfront', c_ + Vector((0.0, -9.0, -5.5)), 50), ('low34', c_ + Vector((6.5, -6.5, -5.5)), 50),
+                                 ('profile', c_ + Vector((10.0, -0.5, -2.0)), 50))) + (('player', Vector((1.5, -15.0, 1.7)), 50),):
+            co.location = loc_
+            co.rotation_euler = (c_ - loc_).to_track_quat('-Z', 'Y').to_euler()
+            cam.lens = lens_
+            for o in stand_in:
+                o.hide_render = True
+            for lv_ in [int(x) for x in os.environ.get('EYEFIRE_LEVELS', '-9').split(',')]:
+                if lv_ != -9:     # the eye fire at one level: its ember and its flames
+                    for o in eyefire:
+                        o.hide_render = o.name not in (f'eyefire{lv_}', 'eyefire0') or lv_ < 0
+                tag_ = os.environ.get('TAG', 'x') + (f'-L{lv_}' if lv_ != -9 else '')
+                scene.render.filepath = os.path.join(OUT, 'clip', f"neck-{tag_}-{nm}{int(fr)}-{vn}.png")
                 bpy.ops.render.render(write_still=True)
     # HANDCAMS='poundP:44:P;swatMug:35:N' close-ups that follow a hand: from the players' side and from his outside
     for hc_ in os.environ.get('HANDCAMS', '').split(';'):
